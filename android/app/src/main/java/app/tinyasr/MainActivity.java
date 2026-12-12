@@ -7,6 +7,7 @@ import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.webkit.PermissionRequest;
+import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -75,6 +76,8 @@ public class MainActivity extends Activity {
             }
         });
 
+        webView.addJavascriptInterface(new ImeBridge(), "AndroidIme");
+
         webView.setWebChromeClient(new WebChromeClient() {
             @Override public void onPermissionRequest(PermissionRequest request) {
                 boolean audio = false;
@@ -104,7 +107,9 @@ public class MainActivity extends Activity {
         try {
             server = new LocalServer();
             server.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false);
-            webView.loadUrl("http://127.0.0.1:" + PORT + "/web/index.html");
+            String page = "http://127.0.0.1:" + PORT + "/web/index.html";
+            if (getIntent().getBooleanExtra("ime_mode", false)) page += "?ime=1";
+            webView.loadUrl(page);
         } catch (IOException e) {
             Toast.makeText(this, "Could not start offline engine: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }
@@ -138,6 +143,16 @@ public class MainActivity extends Activity {
         if (webView != null) webView.destroy();
         if (server != null) server.stop();
         super.onDestroy();
+    }
+
+    public class ImeBridge {
+        @JavascriptInterface public void commitText(String text) {
+            runOnUiThread(() -> {
+                TinyASRInputMethodService.setPendingText(text);
+                finish();
+            });
+        }
+        @JavascriptInterface public void cancel() { runOnUiThread(() -> finish()); }
     }
 
     private static String mimeType(String path) {
