@@ -1,0 +1,189 @@
+package app.tinyasr;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Intent;
+import android.content.pm.ServiceInfo;
+import android.media.AudioFormat;
+import android.media.AudioRecord;
+import android.media.MediaRecorder;
+import android.os.Build;
+import android.os.IBinder;
+import android.os.Process;
+import android.util.Log;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.util.zip.GZIPInputStream;
+
+/** Records 16 kHz mono audio and feeds the native Rust streaming recognizer. */
+public class TinyASRRecordingService extends Service {
+    private static final String TAG = "TinyASR";
+    private static final String CHANNEL = "tinyasr_recording";
+    private static final int NOTIFICATION_ID = 7301;
+    private static final String ACTION_TOGGLE = "app.tinyasr.TOGGLE";
+    private volatile boolean recording;
+    private AudioRecord audioRecord;
+    private Thread worker;
+    private final StringBuilder transcript = new StringBuilder();
+
+    public static void toggle(ServiceContext context) { }
+
+    @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && ACTION_TOGGLE.equals(intent.getAction()) && recording) {
+            stopRecording();
+            return START_NOT_STICKY;
+        }
+        if (recording) return START_NOT_STICKY;
+        createChannel();
+        Notification notification = buildNotification();
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
+        } else {
+            startForeground(NOTIFICATION_ID, notification);
+        }
+        recording = true;
+        worker = new Thread(this::recordLoop, "TinyASR-Audio");
+        worker.start();
+        return START_NOT_STICKY;
+    }
+
+    private void recordLoop() {
+        Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO);
+        try {
+            if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                notifyFailure("اجازهٔ میکروفن داده نشده است.");
+                stopSelf();
+                return;
+            }
+            byte[] asr = readGzipAsset("models/en-fa.tzf.gz");
+            byte[] vad = readGzipAsset("models/silero_vad.onnx.gz");
+            if (!TinyASRNative.loadModels(asr, vad)) throw new IllegalStateException("بارگذاری مدل بومی ناموفق بود.");
+            String lang = getSharedPreferences("tinyasr", MODE_PRIVATE).getString("language", "fa");
+            if (!TinyASRNative.startSession(lang)) throw new IllegalStateException("ساخت نشست تشخیص گفتار ناموفق بود.");
+
+            int sampleRate = 16000;
+            int min = AudioRecord.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT);
+            if (min <= 0) throw new IllegalStateException("AudioRecord buffer unavailable: " + min);
+            int bufferSize = Math.max(min * 2, 4096);
+            audioRecord = new AudioRecord(MediaRecorder.AudioSource.MIC, sampleRate,
+                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufferSize);
+            if (audioRecord.getState() != AudioRecord.STATE_INITIALIZED)
+                throw new IllegalStateException("میکروفن قابل راه‌اندازی نیست.");
+            audioRecord.startRecording();
+            short[] shorts = new short[1024];
+            float[] pcm = new float[1024];
+            while (recording) {
+                int n = audioRecord.read(shorts, 0, shorts.length, AudioRecord.READ_BLOCKING);
+                if (n <= 0) continue;
+                for (int i = 0; i < n; i++) pcm[i] = shorts[i] / 32768.0f;
+                consume(TinyASRNative.push(java.util.Arrays.copyOf(pcm, n)));
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "Recording failed", e);
+            notifyFailure(e.getMessage() == null ? "خطا در ضبط یا تشخیص گفتار" : e.getMessage());
+        } finally {
+            if (audioRecord != null) {
+                try { if (audioRecord.getRecordingState() == AudioRecord.RECORDSTATE_RECORDING) audioRecord.stop(); } catch (Exception ignored) {}
+                audioRecord.release();
+                audioRecord = null;
+            }
+            try { consume(TinyASRNative.finish()); } catch (Exception ignored) {}
+            TinyASRNative.release();
+            String result = transcript.toString().trim();
+            if (!result.isEmpty()) TinyASRAccessibilityService.deliverText(result);
+            stopForeground(STOP_FOREGROUND_REMOVE);
+            stopSelf();
+        }
+    }
+
+    private void consume(String json) {
+        if (json == null || json.isEmpty()) return;
+        try {
+            JSONArray events = new JSONArray(json);
+            for (int i = 0; i < events.length(); i++) {
+                JSONObject event = events.getJSONObject(i);
+                String type = event.optString("type");
+                if ("commit".equals(type)) appendWords(event.optJSONArray("words"), false);
+                else if ("replace".equals(type)) appendWords(event.optJSONArray("words"), true);
+            }
+        } catch (Exception e) { Log.w(TAG, "Bad native event JSON", e); }
+    }
+
+    private void appendWords(JSONArray words, boolean replace) throws Exception {
+        if (replace) transcript.setLength(0);
+        if (words == null) return;
+        for (int i = 0; i < words.length(); i++) {
+            JSONObject word = words.getJSONObject(i);
+            String value = word.optString("text", "");
+            if (value.isEmpty()) continue;
+            if (transcript.length() > 0 && !word.optBoolean("join", false)) transcript.append(' ');
+            transcript.append(value);
+        }
+    }
+
+    private byte[] readGzipAsset(String name) throws Exception {
+        try (InputStream raw = getAssets().open(name);
+             GZIPInputStream gzip = new GZIPInputStream(raw);
+             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[65536];
+            int n;
+            while ((n = gzip.read(buffer)) != -1) out.write(buffer, 0, n);
+            return out.toByteArray();
+        }
+    }
+
+    private void stopRecording() {
+        recording = false;
+        if (audioRecord != null) {
+            try { audioRecord.stop(); } catch (Exception ignored) {}
+        }
+    }
+
+    private void createChannel() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            NotificationChannel channel = new NotificationChannel(CHANNEL, "TinyASR recording",
+                    NotificationManager.IMPORTANCE_LOW);
+            getSystemService(NotificationManager.class).createNotificationChannel(channel);
+        }
+    }
+
+    private Notification buildNotification() {
+        Intent stop = new Intent(this, TinyASRRecordingService.class).setAction(ACTION_TOGGLE);
+        PendingIntent pending = PendingIntent.getService(this, 1, stop,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        Notification.Builder b = Build.VERSION.SDK_INT >= 26
+                ? new Notification.Builder(this, CHANNEL) : new Notification.Builder(this);
+        return b.setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                .setContentTitle("TinyASR")
+                .setContentText("در حال ضبط آفلاین؛ برای توقف لمس کنید")
+                .setOngoing(true)
+                .addAction(new Notification.Action.Builder(null, "توقف", pending).build())
+                .build();
+    }
+
+    private void notifyFailure(String message) {
+        createChannel();
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        Notification.Builder b = Build.VERSION.SDK_INT >= 26
+                ? new Notification.Builder(this, CHANNEL) : new Notification.Builder(this);
+        nm.notify(NOTIFICATION_ID + 1, b.setSmallIcon(android.R.drawable.ic_dialog_alert)
+                .setContentTitle("TinyASR").setContentText(message).build());
+    }
+
+    @Override public void onDestroy() {
+        stopRecording();
+        super.onDestroy();
+    }
+    @Override public IBinder onBind(Intent intent) { return null; }
+
+    private interface ServiceContext {}
+}
