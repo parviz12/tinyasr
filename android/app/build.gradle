@@ -15,11 +15,15 @@ android {
         ndk { abiFilters 'arm64-v8a' }
     }
 
-    // Sign debug APK with both legacy v1 and modern v2 schemes.
-    // This improves compatibility with Android package installers.
+    // Keep both legacy JAR (v1) and APK Signature Scheme v2 signatures.
+    signingConfigs {
+        debug {
+            enableV1Signing true
+            enableV2Signing true
+        }
+    }
     buildTypes {
         debug {
-            signingConfig signingConfigs.debug
             signingConfig signingConfigs.debug
         }
     }
