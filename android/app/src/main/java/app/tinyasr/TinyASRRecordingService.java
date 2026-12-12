@@ -36,6 +36,7 @@ public class TinyASRRecordingService extends Service {
     private AudioRecord audioRecord;
     private Thread worker;
     private final StringBuilder transcript = new StringBuilder();
+    private final StringBuilder partialTranscript = new StringBuilder();
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && ACTION_TOGGLE.equals(intent.getAction()) && recording) {
@@ -93,6 +94,9 @@ public class TinyASRRecordingService extends Service {
                 throw new IllegalStateException("میکروفن قابل راه‌اندازی نیست.");
             if (!recording) return;
             audioRecord.startRecording();
+            transcript.setLength(0);
+            partialTranscript.setLength(0);
+            TinyASRAccessibilityService.beginLiveDictation();
             TinyASRAccessibilityService.setBubbleStatus("●", android.graphics.Color.rgb(190, 45, 45));
             short[] shorts = new short[1024];
             float[] pcm = new float[1024];
@@ -114,8 +118,10 @@ public class TinyASRRecordingService extends Service {
             }
             try { consume(TinyASRNative.finish()); } catch (Throwable ignored) {}
             try { TinyASRNative.release(); } catch (Throwable ignored) {}
-            String result = transcript.toString().trim();
-            if (!result.isEmpty()) TinyASRAccessibilityService.deliverText(result);
+            String result = transcript.toString();
+            if (partialTranscript.length() > 0) result += partialTranscript.toString();
+            TinyASRAccessibilityService.updateLiveDictation(result.trim());
+            TinyASRAccessibilityService.endLiveDictation();
             TinyASRAccessibilityService.setBubbleStatus(failed ? "!" : "T",
                     failed ? android.graphics.Color.rgb(190, 70, 30) : android.graphics.Color.rgb(38, 91, 170));
             stopForeground(STOP_FOREGROUND_REMOVE);
@@ -130,21 +136,36 @@ public class TinyASRRecordingService extends Service {
             for (int i = 0; i < events.length(); i++) {
                 JSONObject event = events.getJSONObject(i);
                 String type = event.optString("type");
-                if ("commit".equals(type)) appendWords(event.optJSONArray("words"), false);
-                else if ("replace".equals(type)) appendWords(event.optJSONArray("words"), true);
+                if ("commit".equals(type)) {
+                    appendWords(event.optJSONArray("words"), false);
+                    partialTranscript.setLength(0);
+                } else if ("replace".equals(type)) {
+                    appendWords(event.optJSONArray("words"), true);
+                    partialTranscript.setLength(0);
+                } else if ("partial".equals(type)) {
+                    partialTranscript.setLength(0);
+                    appendTo(partialTranscript, event.optJSONArray("open"));
+                    appendTo(partialTranscript, event.optJSONArray("tail"));
+                }
             }
+            String live = transcript.toString() + partialTranscript.toString();
+            TinyASRAccessibilityService.updateLiveDictation(live.trim());
         } catch (Exception e) { Log.w(TAG, "Bad native event JSON", e); }
     }
 
     private void appendWords(JSONArray words, boolean replace) throws Exception {
         if (replace) transcript.setLength(0);
+        appendTo(transcript, words);
+    }
+
+    private void appendTo(StringBuilder target, JSONArray words) throws Exception {
         if (words == null) return;
         for (int i = 0; i < words.length(); i++) {
             JSONObject word = words.getJSONObject(i);
             String value = word.optString("text", "");
             if (value.isEmpty()) continue;
-            if (transcript.length() > 0 && !word.optBoolean("join", false)) transcript.append(' ');
-            transcript.append(value);
+            if (target.length() > 0 && !word.optBoolean("join", false)) target.append(' ');
+            target.append(value);
         }
     }
 
