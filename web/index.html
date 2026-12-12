@@ -281,11 +281,40 @@ const MODELS = [
   // Greek (TZF7, tinyasr 9: Zapformer c6 NO LSTM, full monotonic Greek + final sigma + native English CS)
   { file: "el.tzf", name: "Greek", langs: ["el"], mb: 34.2 },
 ];
-// fetches name.gz, or name itself when there's no .gz
+// Cache model files in this page: ../models/ is outside the /web/ service-worker scope.
+const MODEL_CACHE = "tinyasr-models-v1";
+
+async function fetchCachedModel(url) {
+  const request = new Request(url, { method: "GET" });
+
+  // Cache Storage is best-effort: a cache failure must never prevent network loading.
+  if ("caches" in window) {
+    try {
+      const cache = await caches.open(MODEL_CACHE);
+      const cached = await cache.match(request);
+      if (cached) return cached;
+    } catch (err) {
+      console.warn("TinyASR model cache read failed:", err);
+    }
+  }
+
+  const response = await fetch(request);
+  if (response.ok && response.type !== "opaque" && "caches" in window) {
+    try {
+      const cache = await caches.open(MODEL_CACHE);
+      await cache.put(request, response.clone());
+    } catch (err) {
+      console.warn("TinyASR model cache write failed:", err);
+    }
+  }
+  return response;
+}
+
+// Fetch name.gz, or name itself when there is no compressed version.
 async function fetchModelFile(name) {
-  const r = await fetch(name + ".gz");
-  if (r.ok) return r;
-  const plain = await fetch(name);
+  const compressed = await fetchCachedModel(name + ".gz");
+  if (compressed.ok) return compressed;
+  const plain = await fetchCachedModel(name);
   if (!plain.ok) throw new Error(`${name}: ${plain.status} ${plain.statusText}`);
   return plain;
 }
