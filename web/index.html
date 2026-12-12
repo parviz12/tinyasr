@@ -448,9 +448,11 @@ function transcriptText() {
   return parts.join("\\n\\n");
 }
 function show() {
-  const out = $("out"), copy = $("copy");
-  if (!frozen.length && !openW.length && !tail.length) { out.innerHTML = '<span class="empty">Transcript appears here. Record, or drop an audio or video file on the page.</span>'; copy.disabled = true; return; }
-  copy.disabled = !transcriptText().trim();
+  const out = $("out"), copy = $("copy"), insert = $("insert");
+  if (!frozen.length && !openW.length && !tail.length) { out.innerHTML = '<span class="empty">Transcript appears here. Record, or drop an audio or video file on the page.</span>'; copy.disabled = true; if (insert) insert.disabled = true; return; }
+  const hasText = !!transcriptText().trim();
+  copy.disabled = !hasText;
+  if (insert) insert.disabled = !hasText;
   if (!out.contains(frozenEl)) { out.innerHTML = ""; out.append(frozenEl, openEl, tailEl); }
   openEl.innerHTML = (frozen.length && openW.length && !openW[0].join ? " " : "") + spans(openW);
   tailEl.innerHTML = tail.length ? ((frozen.length || openW.length) && !tail[0].join ? " " : "") + spans(tail) : "";
