@@ -148,7 +148,7 @@ public class MainActivity extends Activity {
     public class ImeBridge {
         @JavascriptInterface public void commitText(String text) {
             runOnUiThread(() -> {
-                TinyASRInputMethodService.setPendingText(text);
+                TinyASRAccessibilityService.setPendingText(text);
                 finish();
             });
         }
