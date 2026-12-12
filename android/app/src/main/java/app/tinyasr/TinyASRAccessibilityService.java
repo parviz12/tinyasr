@@ -91,8 +91,8 @@ public class TinyASRAccessibilityService extends AccessibilityService {
                         | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT);
         bubbleParams.gravity = Gravity.BOTTOM | Gravity.LEFT;
-        bubbleParams.x = getPreferences(MODE_PRIVATE).getInt("bubble_x", dp(24));
-        bubbleParams.y = getPreferences(MODE_PRIVATE).getInt("bubble_y", dp(100));
+        bubbleParams.x = getSharedPreferences("tinyasr", MODE_PRIVATE).getInt("bubble_x", dp(24));
+        bubbleParams.y = getSharedPreferences("tinyasr", MODE_PRIVATE).getInt("bubble_y", dp(100));
         bubble.setOnTouchListener(this::handleBubbleTouch);
         try {
             windowManager.addView(bubble, bubbleParams);
@@ -123,7 +123,7 @@ public class TinyASRAccessibilityService extends AccessibilityService {
                 return true;
             case MotionEvent.ACTION_UP:
                 if (dragging) {
-                    getPreferences(MODE_PRIVATE).edit()
+                    getSharedPreferences("tinyasr", MODE_PRIVATE).edit()
                             .putInt("bubble_x", bubbleParams.x)
                             .putInt("bubble_y", bubbleParams.y).apply();
                 } else {
@@ -136,8 +136,6 @@ public class TinyASRAccessibilityService extends AccessibilityService {
                 return true;
         }
     }
-
-    @Override public boolean onTouchEvent(MotionEvent event) { return super.onTouchEvent(event); }
 
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
         if (event != null && pendingText != null) pastePendingText();
@@ -173,9 +171,6 @@ public class TinyASRAccessibilityService extends AccessibilityService {
     }
 
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
-
-    private void performBubbleClick() { startOrStopDictation(); }
-    private int getColorBlue() { return Color.rgb(38, 91, 170); }
 
     private void pastePendingText() {
         String text = pendingText;
