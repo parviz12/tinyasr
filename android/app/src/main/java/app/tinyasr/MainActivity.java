@@ -1,0 +1,175 @@
+package app.tinyasr;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Bundle;
+import android.webkit.PermissionRequest;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Toast;
+
+import androidx.core.app.ActivityCompat;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
+
+import fi.iki.elonen.NanoHTTPD;
+
+public class MainActivity extends Activity {
+    private static final int PORT = 18765;
+    private static final int REQ_AUDIO = 41;
+    private static final int REQ_FILE = 42;
+    private WebView webView;
+    private LocalServer server;
+    private ValueCallback<Uri[]> fileCallback;
+    private PermissionRequest pendingWebPermission;
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        webView = new WebView(this);
+        setContentView(webView);
+
+        WebSettings settings = webView.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setDatabaseEnabled(true);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(true);
+        settings.setMediaPlaybackRequiresUserGesture(false);
+        settings.setJavaScriptCanOpenWindowsAutomatically(false);
+        settings.setSupportMultipleWindows(false);
+
+        webView.setWebViewClient(new WebViewClient() {
+            @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                Uri u = request.getUrl();
+                if (!"127.0.0.1".equals(u.getHost()) || u.getPort() != PORT) return super.shouldInterceptRequest(view, request);
+                try {
+                    String path = u.getPath();
+                    if (path == null || path.equals("/")) path = "/web/index.html";
+                    if (path.equals("/web")) path = "/web/index.html";
+                    String assetPath = path.startsWith("/") ? path.substring(1) : path;
+                    InputStream stream = getAssets().open(assetPath);
+                    String mime = mimeType(assetPath);
+                    Map<String, String> headers = new HashMap<>();
+                    headers.put("Cross-Origin-Opener-Policy", "same-origin");
+                    headers.put("Cross-Origin-Embedder-Policy", "require-corp");
+                    headers.put("Cross-Origin-Resource-Policy", "same-origin");
+                    headers.put("Cache-Control", "no-store");
+                    return new WebResourceResponse(mime, "UTF-8", 200, "OK", headers, stream);
+                } catch (IOException e) {
+                    return new WebResourceResponse("text/plain", "UTF-8", 404, "Not Found",
+                            Collections.singletonMap("Cross-Origin-Resource-Policy", "same-origin"),
+                            new java.io.ByteArrayInputStream("Not found".getBytes()));
+                }
+            }
+        });
+
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override public void onPermissionRequest(PermissionRequest request) {
+                boolean audio = false;
+                for (String resource : request.getResources()) {
+                    if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)) audio = true;
+                }
+                if (!audio) { request.deny(); return; }
+                if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    request.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+                } else {
+                    pendingWebPermission = request;
+                    ActivityCompat.requestPermissions(MainActivity.this,
+                            new String[]{Manifest.permission.RECORD_AUDIO}, REQ_AUDIO);
+                }
+            }
+
+            @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+                if (fileCallback != null) fileCallback.onReceiveValue(null);
+                fileCallback = callback;
+                Intent intent = params.createIntent();
+                try { startActivityForResult(intent, REQ_FILE); }
+                catch (Exception e) { fileCallback = null; callback.onReceiveValue(null); return false; }
+                return true;
+            }
+        });
+
+        try {
+            server = new LocalServer();
+            server.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false);
+            webView.loadUrl("http://127.0.0.1:" + PORT + "/web/index.html");
+        } catch (IOException e) {
+            Toast.makeText(this, "Could not start offline engine: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == REQ_AUDIO && pendingWebPermission != null) {
+            if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED)
+                pendingWebPermission.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+            else pendingWebPermission.deny();
+            pendingWebPermission = null;
+        }
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_FILE && fileCallback != null) {
+            Uri[] result = WebChromeClient.FileChooserParams.parseResult(resultCode, data);
+            fileCallback.onReceiveValue(result);
+            fileCallback = null;
+        }
+    }
+
+    @Override public void onBackPressed() {
+        if (webView != null && webView.canGoBack()) webView.goBack();
+        else super.onBackPressed();
+    }
+
+    @Override protected void onDestroy() {
+        if (webView != null) webView.destroy();
+        if (server != null) server.stop();
+        super.onDestroy();
+    }
+
+    private static String mimeType(String path) {
+        String p = path.toLowerCase();
+        if (p.endsWith(".html")) return "text/html";
+        if (p.endsWith(".js")) return "application/javascript";
+        if (p.endsWith(".css")) return "text/css";
+        if (p.endsWith(".wasm")) return "application/wasm";
+        if (p.endsWith(".svg")) return "image/svg+xml";
+        if (p.endsWith(".webmanifest") || p.endsWith(".json")) return "application/json";
+        if (p.endsWith(".gz")) return "application/gzip";
+        if (p.endsWith(".onnx")) return "application/octet-stream";
+        return "application/octet-stream";
+    }
+
+    private class LocalServer extends NanoHTTPD {
+        LocalServer() { super("127.0.0.1", PORT); }
+        @Override public Response serve(IHTTPSession session) {
+            String path = session.getUri();
+            if (path == null || path.equals("/")) path = "/web/index.html";
+            if (path.equals("/web")) path = "/web/index.html";
+            try {
+                InputStream stream = getAssets().open(path.substring(1));
+                Response response = newFixedLengthResponse(Response.Status.OK, mimeType(path), stream, stream.available());
+                response.addHeader("Cross-Origin-Opener-Policy", "same-origin");
+                response.addHeader("Cross-Origin-Embedder-Policy", "require-corp");
+                response.addHeader("Cross-Origin-Resource-Policy", "same-origin");
+                response.addHeader("Cache-Control", "no-store");
+                return response;
+            } catch (IOException e) {
+                return newFixedLengthResponse(Response.Status.NOT_FOUND, "text/plain", "Not found");
+            }
+        }
+    }
+}
