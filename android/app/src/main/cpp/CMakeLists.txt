@@ -3,7 +3,7 @@ project(tinyasr_jni LANGUAGES C CXX)
 
 add_library(tinyasr_rust STATIC IMPORTED)
 set_target_properties(tinyasr_rust PROPERTIES
-    IMPORTED_LOCATION "${CMAKE_CURRENT_SOURCE_DIR}/../jniLibs/arm64-v8a/libtinyasr.a"
+    IMPORTED_LOCATION "${CMAKE_CURRENT_SOURCE_DIR}/prebuilt/arm64-v8a/libtinyasr.a"
 )
 
 add_library(tinyasr_jni SHARED tinyasr_jni.cpp)
