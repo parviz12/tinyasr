@@ -14,6 +14,9 @@ import android.os.Build;
 import android.os.IBinder;
 import android.os.Process;
 import android.util.Log;
+import android.os.Handler;
+import android.os.Looper;
+import android.widget.Toast;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -62,6 +65,7 @@ public class TinyASRRecordingService extends Service {
 
     private void recordLoop() {
         Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO);
+        boolean failed = false;
         try {
             if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
                     != android.content.pm.PackageManager.PERMISSION_GRANTED) {
@@ -89,6 +93,7 @@ public class TinyASRRecordingService extends Service {
                 throw new IllegalStateException("میکروفن قابل راه‌اندازی نیست.");
             if (!recording) return;
             audioRecord.startRecording();
+            TinyASRAccessibilityService.setBubbleStatus("●", android.graphics.Color.rgb(190, 45, 45));
             short[] shorts = new short[1024];
             float[] pcm = new float[1024];
             while (recording) {
@@ -98,6 +103,7 @@ public class TinyASRRecordingService extends Service {
                 consume(TinyASRNative.push(java.util.Arrays.copyOf(pcm, n)));
             }
         } catch (Exception e) {
+            failed = true;
             Log.e(TAG, "Recording failed", e);
             notifyFailure(e.getMessage() == null ? "خطا در ضبط یا تشخیص گفتار" : e.getMessage());
         } finally {
@@ -110,6 +116,8 @@ public class TinyASRRecordingService extends Service {
             TinyASRNative.release();
             String result = transcript.toString().trim();
             if (!result.isEmpty()) TinyASRAccessibilityService.deliverText(result);
+            TinyASRAccessibilityService.setBubbleStatus(failed ? "!" : "T",
+                    failed ? android.graphics.Color.rgb(190, 70, 30) : android.graphics.Color.rgb(38, 91, 170));
             stopForeground(STOP_FOREGROUND_REMOVE);
             stopSelf();
         }
@@ -193,6 +201,9 @@ public class TinyASRRecordingService extends Service {
     }
 
     private void notifyFailure(String message) {
+        TinyASRAccessibilityService.setBubbleStatus("!", android.graphics.Color.rgb(190, 70, 30));
+        new Handler(Looper.getMainLooper()).post(() ->
+                Toast.makeText(getApplicationContext(), "TinyASR: " + message, Toast.LENGTH_LONG).show());
         createChannel();
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         Notification.Builder b = Build.VERSION.SDK_INT >= 26
