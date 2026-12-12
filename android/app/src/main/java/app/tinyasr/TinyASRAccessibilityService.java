@@ -35,8 +35,15 @@ public class TinyASRAccessibilityService extends AccessibilityService {
         if (text != null && !text.trim().isEmpty()) pendingText = text;
     }
 
+    public static void deliverText(String text) {
+        setPendingText(text);
+        TinyASRAccessibilityService service = instance;
+        if (service != null) service.mainHandler.post(service::pastePendingText);
+    }
+
     @Override public void onServiceConnected() {
         super.onServiceConnected();
+        instance = this;
         windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
         createBubble();
     }
@@ -110,6 +117,7 @@ public class TinyASRAccessibilityService extends AccessibilityService {
             try { windowManager.removeView(bubble); } catch (Exception ignored) { }
         }
         bubbleAttached = false;
+        if (instance == this) instance = null;
         super.onDestroy();
     }
 
