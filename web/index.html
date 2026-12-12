@@ -785,9 +785,11 @@ $("player").addEventListener("timeupdate", () => {
 // fails, e.g. service workers off, the page runs on one thread)
 if ("serviceWorker" in navigator && window.isSecureContext) {
   navigator.serviceWorker.register("./sw.js", { scope: "./" }).then(() => navigator.serviceWorker.ready).then(() => {
-    let tried = false;
-    try { tried = sessionStorage.getItem("tinyasr.coi") === "1"; sessionStorage.setItem("tinyasr.coi", "1"); } catch {}
-    if (!tried) location.reload();
+    if (!self.crossOriginIsolated) {
+      let tried = false;
+      try { tried = sessionStorage.getItem("tinyasr.coi") === "1"; sessionStorage.setItem("tinyasr.coi", "1"); } catch {}
+      if (!tried) location.reload();
+    }
   }).catch(err => console.warn("sw.js:", err));
 }
 boot().catch(err => status("Failed to start: " + esc(err.message)));
