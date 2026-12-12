@@ -10,6 +10,8 @@ import android.graphics.PixelFormat;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
@@ -23,6 +25,8 @@ import android.widget.TextView;
  */
 public class TinyASRAccessibilityService extends AccessibilityService {
     private static volatile String pendingText;
+    private static volatile TinyASRAccessibilityService instance;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private WindowManager windowManager;
     private TextView bubble;
     private boolean bubbleAttached;
@@ -53,10 +57,10 @@ public class TinyASRAccessibilityService extends AccessibilityService {
         bubble.setBackground(bg);
         bubble.setElevation(dp(8));
         bubble.setOnClickListener(v -> {
-            Intent intent = new Intent(this, MainActivity.class);
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-            intent.putExtra("ime_mode", true);
-            startActivity(intent);
+            Intent intent = new Intent(this, TinyASRRecordingService.class)
+                    .setAction("app.tinyasr.TOGGLE");
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent);
+            else startService(intent);
         });
 
         int type = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY;
