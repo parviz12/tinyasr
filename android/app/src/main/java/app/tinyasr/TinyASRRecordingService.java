@@ -166,7 +166,7 @@ public class TinyASRRecordingService extends Service {
                 .setContentTitle("TinyASR")
                 .setContentText("در حال ضبط آفلاین؛ برای توقف لمس کنید")
                 .setOngoing(true)
-                .addAction(new Notification.Action.Builder(null, "توقف", pending).build())
+                .addAction(new Notification.Action.Builder(android.R.drawable.ic_media_pause, "توقف", pending).build())
                 .build();
     }
 
