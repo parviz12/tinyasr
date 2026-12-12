@@ -145,7 +145,13 @@ public class MainActivity extends Activity {
         super.onDestroy();
     }
 
-    public class ImeBridge {\n        @JavascriptInterface public void setLanguage(String language) {\n            if (language == null) return;\n            String code = language.trim().toLowerCase();\n            if (code.equals("fa") || code.equals("en") || code.equals("de") || code.equals("fr"))\n                getSharedPreferences("tinyasr", MODE_PRIVATE).edit().putString("language", code).apply();\n        }
+    public class ImeBridge {
+        @JavascriptInterface public void setLanguage(String language) {
+            if (language == null) return;
+            String code = language.trim().toLowerCase();
+            if (code.equals("fa") || code.equals("en") || code.equals("de") || code.equals("fr"))
+                getSharedPreferences("tinyasr", MODE_PRIVATE).edit().putString("language", code).apply();
+        }
         @JavascriptInterface public void commitText(String text) {
             runOnUiThread(() -> {
                 TinyASRAccessibilityService.setPendingText(text);
