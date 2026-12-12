@@ -1,0 +1,65 @@
+#include <jni.h>
+#include <mutex>
+#include <string>
+#include <vector>
+#include <cstring>
+#include "tinyasr.h"
+
+static std::mutex g_mutex;
+static tinyasr_models* g_models = nullptr;
+static tinyasr_session* g_session = nullptr;
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_app_tinyasr_TinyASRNative_loadModels(JNIEnv* env, jclass, jbyteArray asr, jbyteArray vad) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (g_session) { tinyasr_session_free(g_session); g_session = nullptr; }
+    if (g_models) { tinyasr_free(g_models); g_models = nullptr; }
+    if (!asr || !vad) return JNI_FALSE;
+    const jsize an = env->GetArrayLength(asr), vn = env->GetArrayLength(vad);
+    std::vector<uint8_t> a((size_t)an), v((size_t)vn);
+    env->GetByteArrayRegion(asr, 0, an, reinterpret_cast<jbyte*>(a.data()));
+    env->GetByteArrayRegion(vad, 0, vn, reinterpret_cast<jbyte*>(v.data()));
+    char err[512] = {};
+    g_models = tinyasr_load(a.data(), a.size(), v.data(), v.size(), err, sizeof(err));
+    return g_models ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_app_tinyasr_TinyASRNative_startSession(JNIEnv* env, jclass, jstring language) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (!g_models) return JNI_FALSE;
+    if (g_session) { tinyasr_session_free(g_session); g_session = nullptr; }
+    const char* lang = language ? env->GetStringUTFChars(language, nullptr) : nullptr;
+    g_session = tinyasr_session_new(g_models, lang, lang, nullptr, 2, 1);
+    if (language && lang) env->ReleaseStringUTFChars(language, lang);
+    return g_session ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_app_tinyasr_TinyASRNative_push(JNIEnv* env, jclass, jfloatArray input) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (!g_session || !input) return env->NewStringUTF("[]");
+    const jsize n = env->GetArrayLength(input);
+    std::vector<jfloat> pcm((size_t)n);
+    env->GetFloatArrayRegion(input, 0, n, pcm.data());
+    const char* json = tinyasr_session_push(g_session, pcm.data(), pcm.size());
+    return env->NewStringUTF(json ? json : "[]");
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_app_tinyasr_TinyASRNative_finish(JNIEnv* env, jclass) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (!g_session) return env->NewStringUTF("[]");
+    const char* json = tinyasr_session_finish(g_session);
+    jstring result = env->NewStringUTF(json ? json : "[]");
+    tinyasr_session_free(g_session);
+    g_session = nullptr;
+    return result;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_app_tinyasr_TinyASRNative_release(JNIEnv*, jclass) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (g_session) { tinyasr_session_free(g_session); g_session = nullptr; }
+    if (g_models) { tinyasr_free(g_models); g_models = nullptr; }
+}
