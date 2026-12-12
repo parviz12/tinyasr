@@ -36,9 +36,31 @@ public class TinyASRAccessibilityService extends AccessibilityService {
     private float downRawX, downRawY;
     private int downWindowX, downWindowY;
     private boolean dragging;
+    private int liveAnchorStart = -1;
+    private int liveAnchorEnd = -1;
+    private String lastLiveText = "";
 
     public static void setPendingText(String text) {
         if (text != null && !text.trim().isEmpty()) pendingText = text;
+    }
+
+    public static void beginLiveDictation() {
+        TinyASRAccessibilityService service = instance;
+        if (service != null) service.mainHandler.post(service::captureLiveAnchor);
+    }
+
+    public static void updateLiveDictation(String text) {
+        TinyASRAccessibilityService service = instance;
+        if (service != null && text != null) service.mainHandler.post(() -> service.writeLiveText(text));
+    }
+
+    public static void endLiveDictation() {
+        TinyASRAccessibilityService service = instance;
+        if (service != null) service.mainHandler.post(() -> {
+            service.liveAnchorStart = -1;
+            service.liveAnchorEnd = -1;
+            service.lastLiveText = "";
+        });
     }
 
     public static void deliverText(String text) {
@@ -173,6 +195,47 @@ public class TinyASRAccessibilityService extends AccessibilityService {
     }
 
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
+
+    private void captureLiveAnchor() {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return;
+        AccessibilityNodeInfo target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+        if (target != null && target.isEditable()) {
+            CharSequence value = target.getText();
+            int length = value == null ? 0 : value.length();
+            int start = target.getTextSelectionStart();
+            int end = target.getTextSelectionEnd();
+            if (start < 0 || end < 0) start = end = length;
+            liveAnchorStart = Math.min(start, end);
+            liveAnchorEnd = Math.max(start, end);
+            lastLiveText = "";
+        }
+        if (target != null) target.recycle();
+        root.recycle();
+    }
+
+    private void writeLiveText(String text) {
+        if (liveAnchorStart < 0 || text.equals(lastLiveText)) return;
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return;
+        AccessibilityNodeInfo target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+        if (target == null || !target.isEditable()) {
+            if (target != null) target.recycle();
+            root.recycle();
+            return;
+        }
+        android.os.Bundle selection = new android.os.Bundle();
+        selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, liveAnchorStart);
+        selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, liveAnchorStart + lastLiveText.length());
+        boolean selected = target.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selection);
+        if (selected) {
+            ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            clipboard.setPrimaryClip(ClipData.newPlainText("TinyASR", text));
+            if (target.performAction(AccessibilityNodeInfo.ACTION_PASTE)) lastLiveText = text;
+        }
+        target.recycle();
+        root.recycle();
+    }
 
     private void pastePendingText() {
         String text = pendingText;
