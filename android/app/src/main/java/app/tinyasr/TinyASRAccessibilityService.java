@@ -5,6 +5,7 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.Typeface;
@@ -13,23 +14,28 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.TextView;
+import android.widget.Toast;
 
-/**
- * Adds a small TinyASR action above the active keyboard without replacing Samsung Keyboard.
- * The user explicitly enables this service in Android Accessibility settings.
- */
+/** Draggable TinyASR button that leaves the selected system keyboard unchanged. */
 public class TinyASRAccessibilityService extends AccessibilityService {
     private static volatile String pendingText;
     private static volatile TinyASRAccessibilityService instance;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private WindowManager windowManager;
     private TextView bubble;
+    private WindowManager.LayoutParams bubbleParams;
     private boolean bubbleAttached;
+    private int touchSlop;
+    private float downRawX, downRawY;
+    private int downWindowX, downWindowY;
+    private boolean dragging;
 
     public static void setPendingText(String text) {
         if (text != null && !text.trim().isEmpty()) pendingText = text;
@@ -41,10 +47,24 @@ public class TinyASRAccessibilityService extends AccessibilityService {
         if (service != null) service.mainHandler.post(service::pastePendingText);
     }
 
+    public static void setBubbleStatus(String label, int color) {
+        TinyASRAccessibilityService service = instance;
+        if (service != null) service.mainHandler.post(() -> {
+            if (service.bubble == null) return;
+            service.bubble.setText(label);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(color);
+            bg.setShape(GradientDrawable.OVAL);
+            bg.setStroke(service.dp(1), Color.WHITE);
+            service.bubble.setBackground(bg);
+        });
+    }
+
     @Override public void onServiceConnected() {
         super.onServiceConnected();
         instance = this;
         windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
+        touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
         createBubble();
     }
 
@@ -56,41 +76,106 @@ public class TinyASRAccessibilityService extends AccessibilityService {
         bubble.setTextSize(11);
         bubble.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         bubble.setGravity(Gravity.CENTER);
-        bubble.setContentDescription("TinyASR voice typing");
+        bubble.setContentDescription("TinyASR voice typing. Drag to move; tap to start or stop.");
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(Color.rgb(38, 91, 170));
         bg.setShape(GradientDrawable.OVAL);
         bg.setStroke(dp(1), Color.WHITE);
         bubble.setBackground(bg);
         bubble.setElevation(dp(8));
-        bubble.setOnClickListener(v -> {
-            Intent intent = new Intent(this, TinyASRRecordingService.class)
-                    .setAction("app.tinyasr.TOGGLE");
-            if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent);
-            else startService(intent);
-        });
 
-        int type = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY;
-        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                dp(24), dp(24), type,
+        bubbleParams = new WindowManager.LayoutParams(
+                dp(28), dp(28), WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                         | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                         | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT);
-        lp.gravity = Gravity.BOTTOM | Gravity.LEFT;
-        lp.x = dp(24);
-        // Fixed position: immediately to the right of the Google voice-typing control area.
-        lp.y = dp(72);
+        bubbleParams.gravity = Gravity.BOTTOM | Gravity.LEFT;
+        bubbleParams.x = getPreferences(MODE_PRIVATE).getInt("bubble_x", dp(24));
+        bubbleParams.y = getPreferences(MODE_PRIVATE).getInt("bubble_y", dp(100));
+        bubble.setOnTouchListener(this::handleBubbleTouch);
         try {
-            windowManager.addView(bubble, lp);
+            windowManager.addView(bubble, bubbleParams);
             bubbleAttached = true;
-        } catch (Exception ignored) { }
+        } catch (Exception e) {
+            Toast.makeText(this, "TinyASR: نمایش دکمه ممکن نشد: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
     }
 
-    @Override public void onAccessibilityEvent(AccessibilityEvent event) {
-        if (event == null) return;
-        if (pendingText != null) pastePendingText();
+    private boolean handleBubbleTouch(View view, MotionEvent event) {
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                downRawX = event.getRawX();
+                downRawY = event.getRawY();
+                downWindowX = bubbleParams.x;
+                downWindowY = bubbleParams.y;
+                dragging = false;
+                return true;
+            case MotionEvent.ACTION_MOVE:
+                float dx = event.getRawX() - downRawX;
+                float dy = event.getRawY() - downRawY;
+                if (!dragging && Math.hypot(dx, dy) > touchSlop) dragging = true;
+                if (dragging) {
+                    bubbleParams.x = Math.max(0, downWindowX + Math.round(dx));
+                    bubbleParams.y = Math.max(0, downWindowY - Math.round(dy));
+                    try { windowManager.updateViewLayout(bubble, bubbleParams); } catch (Exception ignored) { }
+                }
+                return true;
+            case MotionEvent.ACTION_UP:
+                if (dragging) {
+                    getPreferences(MODE_PRIVATE).edit()
+                            .putInt("bubble_x", bubbleParams.x)
+                            .putInt("bubble_y", bubbleParams.y).apply();
+                } else {
+                    startOrStopDictation();
+                }
+                return true;
+            case MotionEvent.ACTION_CANCEL:
+                return true;
+            default:
+                return true;
+        }
     }
+
+    @Override public boolean onTouchEvent(MotionEvent event) { return super.onTouchEvent(event); }
+
+    @Override public void onAccessibilityEvent(AccessibilityEvent event) {
+        if (event != null && pendingText != null) pastePendingText();
+    }
+
+    private void startOrStopDictation() {
+        if (Build.VERSION.SDK_INT >= 23
+                && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            setBubbleStatus("!", Color.rgb(190, 90, 20));
+            Toast.makeText(this, "ابتدا TinyASR را یک‌بار باز کن و اجازهٔ میکروفن را بده.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        setBubbleStatus("…", Color.rgb(190, 130, 20));
+        try {
+            Intent intent = new Intent(this, TinyASRRecordingService.class).setAction("app.tinyasr.TOGGLE");
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent);
+            else startService(intent);
+        } catch (RuntimeException e) {
+            setBubbleStatus("!", Color.rgb(190, 70, 30));
+            Toast.makeText(this, "شروع ضبط ممکن نشد: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override public void onInterrupt() { }
+
+    @Override public void onDestroy() {
+        if (bubbleAttached && windowManager != null && bubble != null) {
+            try { windowManager.removeView(bubble); } catch (Exception ignored) { }
+        }
+        bubbleAttached = false;
+        if (instance == this) instance = null;
+        super.onDestroy();
+    }
+
+    private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
+
+    private void performBubbleClick() { startOrStopDictation(); }
+    private int getColorBlue() { return Color.rgb(38, 91, 170); }
 
     private void pastePendingText() {
         String text = pendingText;
@@ -108,20 +193,5 @@ public class TinyASRAccessibilityService extends AccessibilityService {
         if (pasted && text.equals(pendingText)) pendingText = null;
         target.recycle();
         root.recycle();
-    }
-
-    @Override public void onInterrupt() { }
-
-    @Override public void onDestroy() {
-        if (bubbleAttached && windowManager != null && bubble != null) {
-            try { windowManager.removeView(bubble); } catch (Exception ignored) { }
-        }
-        bubbleAttached = false;
-        if (instance == this) instance = null;
-        super.onDestroy();
-    }
-
-    private int dp(int value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
     }
 }
