@@ -43,10 +43,16 @@ public class TinyASRRecordingService extends Service {
         if (recording) return START_NOT_STICKY;
         createChannel();
         Notification notification = buildNotification();
-        if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
-        } else {
-            startForeground(NOTIFICATION_ID, notification);
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
+            } else {
+                startForeground(NOTIFICATION_ID, notification);
+            }
+        } catch (SecurityException denied) {
+            notifyFailure("برای ضبط، اجازهٔ میکروفن را در تنظیمات TinyASR فعال کنید.");
+            stopSelf();
+            return START_NOT_STICKY;
         }
         recording = true;
         worker = new Thread(this::recordLoop, "TinyASR-Audio");
