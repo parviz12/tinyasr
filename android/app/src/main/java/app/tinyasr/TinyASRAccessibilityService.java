@@ -42,7 +42,7 @@ public class TinyASRAccessibilityService extends AccessibilityService {
         bubble = new TextView(this);
         bubble.setText("T");
         bubble.setTextColor(Color.WHITE);
-        bubble.setTextSize(13);
+        bubble.setTextSize(11);
         bubble.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         bubble.setGravity(Gravity.CENTER);
         bubble.setContentDescription("TinyASR voice typing");
@@ -61,13 +61,13 @@ public class TinyASRAccessibilityService extends AccessibilityService {
 
         int type = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY;
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                dp(32), dp(32), type,
+                dp(24), dp(24), type,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                         | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                         | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT);
         lp.gravity = Gravity.BOTTOM | Gravity.LEFT;
-        lp.x = dp(52);
+        lp.x = dp(24);
         // Fixed position: immediately to the right of the Google voice-typing control area.
         lp.y = dp(72);
         try {
