@@ -22,6 +22,14 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            web
+            models/en-fa.tzf.gz
+            models/fr-de.tzf.gz
+            models/silero_vad.onnx.gz
+            models/tinylid.bin.gz
+          sparse-checkout-cone-mode: false
 
       - name: Set up Java
         uses: actions/setup-java@v4
