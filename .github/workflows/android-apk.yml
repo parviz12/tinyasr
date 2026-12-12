@@ -1,12 +1,14 @@
 name: Build TinyASR Android APK
-# Rebuild with the Android WebView microphone permission fix
 
 on:
   workflow_dispatch:
   push:
     branches: [ android-apk ]
     paths:
-      - 'android/**'\n      - 'Cargo.toml'\n      - 'src/**'\n      - 'include/**'
+      - 'android/**'
+      - 'Cargo.toml'
+      - 'src/**'
+      - 'include/**'
       - 'web/**'
       - 'models/en-fa.tzf.gz'
       - 'models/fr-de.tzf.gz'
@@ -26,6 +28,9 @@ jobs:
         with:
           sparse-checkout: |
             android
+            Cargo.toml
+            src
+            include
             web
             models/en-fa.tzf.gz
             models/fr-de.tzf.gz
@@ -39,7 +44,21 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Rust\n        uses: dtolnay/rust-toolchain@stable\n        with:\n          targets: aarch64-linux-android\n\n      - name: Install Android NDK\n        uses: nttld/setup-ndk@v1\n        with:\n          ndk-version: r27c\n          local: false\n\n      - name: Install cargo-ndk\n        run: cargo install cargo-ndk --locked\n\n      - name: Set up Gradle
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Install Android NDK
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r27c
+          local: false
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
@@ -58,6 +77,15 @@ jobs:
           test -s android/app/src/main/assets/web/index.html
           test -s android/app/src/main/assets/models/en-fa.tzf.gz
           test -s android/app/src/main/assets/models/fr-de.tzf.gz
+
+      - name: Build native TinyASR for Android
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo ndk -t arm64-v8a build --release --features c-api
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a
+          cp target/aarch64-linux-android/release/libtinyasr.a android/app/src/main/jniLibs/arm64-v8a/libtinyasr.a
+          test -s android/app/src/main/jniLibs/arm64-v8a/libtinyasr.a
 
       - name: Build debug APK
         working-directory: android
