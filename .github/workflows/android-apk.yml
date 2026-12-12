@@ -6,7 +6,7 @@ on:
   push:
     branches: [ android-apk ]
     paths:
-      - 'android/**'
+      - 'android/**'\n      - 'Cargo.toml'\n      - 'src/**'\n      - 'include/**'
       - 'web/**'
       - 'models/en-fa.tzf.gz'
       - 'models/fr-de.tzf.gz'
@@ -39,7 +39,7 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Gradle
+      - name: Set up Rust\n        uses: dtolnay/rust-toolchain@stable\n        with:\n          targets: aarch64-linux-android\n\n      - name: Install Android NDK\n        uses: nttld/setup-ndk@v1\n        with:\n          ndk-version: r27c\n          local: false\n\n      - name: Install cargo-ndk\n        run: cargo install cargo-ndk --locked\n\n      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
