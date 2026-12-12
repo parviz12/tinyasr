@@ -120,8 +120,7 @@ public class TinyASRRecordingService extends Service {
             try { TinyASRNative.release(); } catch (Throwable ignored) {}
             String result = transcript.toString();
             if (partialTranscript.length() > 0) result += partialTranscript.toString();
-            TinyASRAccessibilityService.updateLiveDictation(result.trim());
-            TinyASRAccessibilityService.endLiveDictation();
+            TinyASRAccessibilityService.endLiveDictation(result.trim());
             TinyASRAccessibilityService.setBubbleStatus(failed ? "!" : "T",
                     failed ? android.graphics.Color.rgb(190, 70, 30) : android.graphics.Color.rgb(38, 91, 170));
             stopForeground(STOP_FOREGROUND_REMOVE);
