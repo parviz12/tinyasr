@@ -409,7 +409,7 @@ $("packs").addEventListener("click", async () => {
   try {
     for (const M of MODELS) {
       status("Saving language pack: " + esc(M.name) + "…");
-      const response = await fetchCachedModel(BASE + M.file);
+      const response = await fetchModelFile(BASE + M.file);
       if (!response.ok) throw new Error(M.file + ": " + response.status);
       await response.arrayBuffer(); // finish consuming the response after Cache Storage has saved its clone
     }
