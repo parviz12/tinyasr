@@ -3,7 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>tinyasr on device</title>
+<meta name="theme-color" content="#172554">
+<meta name="description" content="Offline on-device speech recognition for Persian, English, German and French.">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" href="./icon.svg" type="image/svg+xml">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>TinyASR Offline</title>
 <style>
 :root {
   --bg: #f6f6f4; --surface: #ffffff; --text: #1c1c1a; --muted: #6b6b66; --faint: #a3a39d; --line: #e4e3df;
@@ -41,14 +47,15 @@ progress { width: 160px; height: 8px; vertical-align: middle; }
 </head>
 <body>
 <main>
-  <h1>tinyasr on device</h1>
-  <div class="sub">Speech recognition running in this page (WebAssembly): no audio leaves the device.
+  <h1>TinyASR Offline</h1>
+  <div class="sub">Offline speech recognition on this device. Audio stays on your device.
     <a href="https://github.com/dkaraush/tinyasr">tinyasr</a></div>
   <div class="bar">
     <button id="mic" class="primary" disabled>● Record</button>
     <select id="model" disabled></select>
     <select id="lang" disabled></select>
     <label class="file" id="filebtn">Transcribe a file…<input type="file" id="file" accept="audio/*,video/*" disabled></label>
+    <button id="packs" type="button">Download both language packs (~63 MB)</button>
     <button id="clear" disabled>Clear</button>
     <button id="save" hidden>Save audio</button>
   </div>
@@ -232,60 +239,43 @@ const esc = s => String(s).replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", 
 // (name.gz, unpacked here); a plain file of the name is used when there's no .gz. mb: the download (gzip) size
 const BASE = "../models/";
 const MODELS = [
-  { file: "en-ru-uk.tzf", name: "English, Russian, Ukrainian", langs: ["en", "ru", "uk"], mb: 33.4 },
-  { file: "en-es-it-pt.tzf", name: "English, Spanish, Italian, Portuguese", langs: ["en", "es", "it", "pt"], mb: 32.2 },
-  { file: "uz.tzf", name: "Uzbek", langs: ["uz-Latn", "uz-Latin-Russian", "uz-Cyrl"], mb: 34.2 },
-  { file: "en-fa.tzf", name: "English, Persian", langs: ["en", "fa"], mb: 30.1 },
-  { file: "en-km.tzf", name: "English, Khmer", langs: ["en", "km"], mb: 30.1 },
-  // Arabic (TZF7, tinyasr 7: per-dialect decoder + ultra-soft VAD thresholds 0.10 / 0.06); English / French words inside
-  { file: "ar.tzf", name: "Arabic (standard + 11 dialects)", langs: ["ar", "ar-EG", "ar-Levantine", "ar-Gulf", "ar-IQ", "ar-MA", "ar-DZ", "ar-TN", "ar-LY", "ar-SD", "ar-YE", "ar-MR"], mb: 31.3 },
-  // Indonesian + Malay (TZF4: the code also sets the decoder, so each is written its own way: karena / kerana); English words inside kept
-  { file: "id-ms.tzf", name: "Indonesian, Malay", langs: ["id", "ms"], mb: 31.3 },
-  // French + German (TZF5, tinyasr 5: no English block, so each language keeps to its own pieces); English words and brands inside kept
-  { file: "fr-de.tzf", name: "French, German", langs: ["fr", "de"], mb: 32.3 },
-  // Chinese (TZF6, tinyasr 6: one timed unit per character, its own sentence ends 。？！): Simplified (zh-Hans) and Traditional
-  // (zh-Hant) from the same audio, the words as said; English words inside kept
-  { file: "zh.tzf", name: "Chinese (Simplified, Traditional)", langs: ["zh-Hans", "zh-Hant"], mb: 37.2 },
-  // Turkish + Azerbaijani (TZF4: per-language decoder, so each keeps its own orthography and conventions); English words inside kept
-  { file: "tr-az.tzf", name: "Turkish, Azerbaijani", langs: ["tr", "az"], mb: 31.3 },
-  // Hindi + Marathi + Urdu (TZF6: 5 codes — hi/mr with inline English & ".", hi-Deva/mr-Deva pure Devanagari with "।", ur Nastaliq with "۔" & inline English)
-  { file: "hi-mr-ur.tzf", name: "Hindi, Marathi, Urdu", langs: ["hi", "hi-Deva", "mr", "mr-Deva", "ur"], mb: 31.8 },
-  // Polish + Czech + Slovak (TZF6: strict per-language diacritic isolation via own.json + Central European quotes/ITN + inline English tech/brands)
-  { file: "pl-cs-sk.tzf", name: "Polish, Czech, Slovak", langs: ["pl", "cs", "sk"], mb: 31.8 },
-  // South Slavic (TZF7, tinyasr 9: Zapformer c6 NO LSTM, strict per-code script/diacritic isolation + dual-script Serbian Cyrillic/Latin)
-  { file: "bg-sr-hr-bs-sl-mk.tzf", name: "Bulgarian, Serbian, Croatian, Bosnian, Slovenian, Macedonian", langs: ["bg", "sr", "sr_latn", "hr", "bs", "sl", "mk"], mb: 35.8 },
-  // Korean (TZF7, tinyasr 9: Zapformer c6 NO LSTM, Hangul + inline English tech/brands + ITN)
-  { file: "ko.tzf", name: "Korean", langs: ["ko"], mb: 36.0 },
-  // Vietnamese (TZF7, tinyasr 9: Zapformer c6 NO LSTM, full diacritics + native English code-switching + ITN)
-  { file: "vi.tzf", name: "Vietnamese", langs: ["vi"], mb: 35.1 },
-  // Germanic (TZF7, tinyasr 9: Zapformer c6 NO LSTM, dual Norwegian Bokmål/Nynorsk + strict diacritic isolation + native English CS)
-  { file: "nl-sv-no-da-is-af.tzf", name: "Dutch, Swedish, Norwegian, Danish, Icelandic, Afrikaans", langs: ["nl", "sv", "no-Bokmål", "no-Nynorsk", "da", "is", "af"], mb: 36.5 },
-  // Japanese (TZF7, tinyasr 9: Zapformer c6 NO LSTM, 3 writing systems: Standard, Pure Hiragana, Pure Katakana + native English CS)
-  { file: "ja.tzf", name: "Japanese (Standard, Hiragana, Katakana)", langs: ["ja", "ja-Hira", "ja-Kana"], mb: 37.0 },
-  // Hebrew (TZF7, tinyasr 9: Zapformer c6 NO LSTM, unvocalized Modern Hebrew + native English CS + ITN)
-  { file: "he.tzf", name: "Hebrew", langs: ["he"], mb: 36.1 },
-  // Kazakh + Kyrgyz (TZF7, tinyasr 9: Zapformer c6 NO LSTM, strict Cyrillic isolation + native Russian & English code-switching)
-  { file: "kk-ky.tzf", name: "Kazakh, Kyrgyz", langs: ["kk", "ky"], mb: 36.0 },
-  // Thai + Lao (TZF7, tinyasr 9: Zapformer c6 NO LSTM, Thai & Lao scripts + native English code-switching)
-  { file: "th-lo.tzf", name: "Thai, Lao", langs: ["th", "lo"], mb: 35.1 },
-  // Burmese (TZF7, tinyasr 9: Zapformer c6 NO LSTM, Myanmar script + native English code-switching)
-  { file: "my.tzf", name: "Burmese", langs: ["my"], mb: 34.2 },
-  // East Indic + Sinhala (TZF7, tinyasr 9: Zapformer c6 NO LSTM, 6 scripts: Gujarati, Bengali, Gurmukhi, Sinhala, Odia, Assamese + native English CS)
-  { file: "gu-bn-pa-si-or-as.tzf", name: "Gujarati, Bengali, Punjabi, Sinhala, Odia, Assamese", langs: ["gu", "bn", "pa", "si", "or", "as"], mb: 36.5 },
-  // Dravidian (TZF7, tinyasr 9: Zapformer c6 NO LSTM, 4 scripts: Tamil, Telugu, Kannada, Malayalam + native English CS)
-  { file: "ta-te-kn-ml.tzf", name: "Tamil, Telugu, Kannada, Malayalam", langs: ["ta", "te", "kn", "ml"], mb: 37.0 },
-  // Uralic (TZF7, tinyasr 9: Zapformer c6 NO LSTM, Hungarian, Finnish, Estonian + native English CS)
-  { file: "hu-fi-et.tzf", name: "Hungarian, Finnish, Estonian", langs: ["hu", "fi", "et"], mb: 36.2 },
-  // Romanian + Albanian (TZF7, tinyasr 9: Zapformer c6 NO LSTM, strict per-language blocks + native English CS)
-  { file: "ro-sq.tzf", name: "Romanian, Albanian", langs: ["ro", "sq"], mb: 35.1 },
-  // Greek (TZF7, tinyasr 9: Zapformer c6 NO LSTM, full monotonic Greek + final sigma + native English CS)
-  { file: "el.tzf", name: "Greek", langs: ["el"], mb: 34.2 },
+  { file: "en-fa.tzf", name: "English + فارسی", langs: ["en", "fa"], mb: 30.1 },
+  { file: "fr-de.tzf", name: "Français + Deutsch", langs: ["fr", "de"], mb: 32.3 },
 ];
-// fetches name.gz, or name itself when there's no .gz
+// Cache model files in this page: ../models/ is outside the /web/ service-worker scope.
+const MODEL_CACHE = "tinyasr-models-v1";
+
+async function fetchCachedModel(url) {
+  const request = new Request(url, { method: "GET" });
+
+  // Cache Storage is best-effort: a cache failure must never prevent network loading.
+  if ("caches" in window) {
+    try {
+      const cache = await caches.open(MODEL_CACHE);
+      const cached = await cache.match(request);
+      if (cached) return cached;
+    } catch (err) {
+      console.warn("TinyASR model cache read failed:", err);
+    }
+  }
+
+  const response = await fetch(request);
+  if (response.ok && response.type !== "opaque" && "caches" in window) {
+    try {
+      const cache = await caches.open(MODEL_CACHE);
+      await cache.put(request, response.clone());
+    } catch (err) {
+      console.warn("TinyASR model cache write failed:", err);
+    }
+  }
+  return response;
+}
+
+// Fetch name.gz, or name itself when there is no compressed version.
 async function fetchModelFile(name) {
-  const r = await fetch(name + ".gz");
-  if (r.ok) return r;
-  const plain = await fetch(name);
+  const compressed = await fetchCachedModel(name + ".gz");
+  if (compressed.ok) return compressed;
+  const plain = await fetchCachedModel(name);
   if (!plain.ok) throw new Error(`${name}: ${plain.status} ${plain.statusText}`);
   return plain;
 }
@@ -301,31 +291,7 @@ const NAMES = { en: "English", ru: "Русский", uk: "Українська",
 // the spelling), French and German (-> fr-de.tzf), Mandarin (zh -> zh.tzf, Simplified unless the Traditional variant was
 // picked; Cantonese, yue, has no model yet), Turkish and Azerbaijani (-> tr-az.tzf), Hindi, Marathi, and Urdu (-> hi-mr-ur.tzf); Arabic is not here yet, so its model is chosen from the model list
 
-const MODEL_OF = { en: 0, ru: 0, uk: 0, es: 1, it: 1, pt: 1, uz: 2, fa: 3, km: 4, id: MODELS.findIndex(m => m.file === "id-ms.tzf"), ms: MODELS.findIndex(m => m.file === "id-ms.tzf"),
-  fr: MODELS.findIndex(m => m.file === "fr-de.tzf"), de: MODELS.findIndex(m => m.file === "fr-de.tzf"),
-  zh: MODELS.findIndex(m => m.file === "zh.tzf"),
-  tr: MODELS.findIndex(m => m.file === "tr-az.tzf"), az: MODELS.findIndex(m => m.file === "tr-az.tzf"),
-  hi: MODELS.findIndex(m => m.file === "hi-mr-ur.tzf"), mr: MODELS.findIndex(m => m.file === "hi-mr-ur.tzf"), ur: MODELS.findIndex(m => m.file === "hi-mr-ur.tzf"),
-  pl: MODELS.findIndex(m => m.file === "pl-cs-sk.tzf"), cs: MODELS.findIndex(m => m.file === "pl-cs-sk.tzf"), sk: MODELS.findIndex(m => m.file === "pl-cs-sk.tzf"),
-  bg: MODELS.findIndex(m => m.file === "bg-sr-hr-bs-sl-mk.tzf"), sr: MODELS.findIndex(m => m.file === "bg-sr-hr-bs-sl-mk.tzf"), hr: MODELS.findIndex(m => m.file === "bg-sr-hr-bs-sl-mk.tzf"),
-  bs: MODELS.findIndex(m => m.file === "bg-sr-hr-bs-sl-mk.tzf"), sl: MODELS.findIndex(m => m.file === "bg-sr-hr-bs-sl-mk.tzf"), mk: MODELS.findIndex(m => m.file === "bg-sr-hr-bs-sl-mk.tzf"),
-  ko: MODELS.findIndex(m => m.file === "ko.tzf"), vi: MODELS.findIndex(m => m.file === "vi.tzf"),
-  nl: MODELS.findIndex(m => m.file === "nl-sv-no-da-is-af.tzf"), sv: MODELS.findIndex(m => m.file === "nl-sv-no-da-is-af.tzf"),
-  no: MODELS.findIndex(m => m.file === "nl-sv-no-da-is-af.tzf"), nn: MODELS.findIndex(m => m.file === "nl-sv-no-da-is-af.tzf"),
-  da: MODELS.findIndex(m => m.file === "nl-sv-no-da-is-af.tzf"), is: MODELS.findIndex(m => m.file === "nl-sv-no-da-is-af.tzf"),
-  af: MODELS.findIndex(m => m.file === "nl-sv-no-da-is-af.tzf"),
-  ja: MODELS.findIndex(m => m.file === "ja.tzf"),
-  he: MODELS.findIndex(m => m.file === "he.tzf"),
-  kk: MODELS.findIndex(m => m.file === "kk-ky.tzf"), ky: MODELS.findIndex(m => m.file === "kk-ky.tzf"),
-  gu: MODELS.findIndex(m => m.file === "gu-bn-pa-si-or-as.tzf"), bn: MODELS.findIndex(m => m.file === "gu-bn-pa-si-or-as.tzf"),
-  pa: MODELS.findIndex(m => m.file === "gu-bn-pa-si-or-as.tzf"), si: MODELS.findIndex(m => m.file === "gu-bn-pa-si-or-as.tzf"),
-  or: MODELS.findIndex(m => m.file === "gu-bn-pa-si-or-as.tzf"), as: MODELS.findIndex(m => m.file === "gu-bn-pa-si-or-as.tzf"),
-  ta: MODELS.findIndex(m => m.file === "ta-te-kn-ml.tzf"), te: MODELS.findIndex(m => m.file === "ta-te-kn-ml.tzf"),
-  kn: MODELS.findIndex(m => m.file === "ta-te-kn-ml.tzf"), ml: MODELS.findIndex(m => m.file === "ta-te-kn-ml.tzf"),
-  hu: MODELS.findIndex(m => m.file === "hu-fi-et.tzf"), fi: MODELS.findIndex(m => m.file === "hu-fi-et.tzf"),
-  et: MODELS.findIndex(m => m.file === "hu-fi-et.tzf"),
-  ro: MODELS.findIndex(m => m.file === "ro-sq.tzf"), sq: MODELS.findIndex(m => m.file === "ro-sq.tzf"),
-  el: MODELS.findIndex(m => m.file === "el.tzf") };
+const MODEL_OF = { en: 0, fa: 0, fr: 1, de: 1 };
 // tinylid runs once the speech heard so far (pauses not counted) is this long; its top language counts when this sure.
 // Later checks hear more and can still correct an earlier verdict (a short window is often unsure or wrong).
 const LID_AT = [[1, 0.85], [2, 0.75], [5, 0.6], [10, 0.6], [20, 0.6]];
@@ -392,6 +358,7 @@ $("lang").addEventListener("change", () => {
 });
 
 async function boot() {
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   $("model").insertAdjacentHTML("beforeend", `<option value="auto">Auto-detect language</option>`);
   for (const [i, M] of MODELS.entries()) $("model").insertAdjacentHTML("beforeend", `<option value="${i}">${esc(M.name)}</option>`);
   $("model").value = "auto";
@@ -434,6 +401,25 @@ function getModel(i) {
   })();
   return p;
 }
+
+// Download both selected language models in advance so all four languages are available offline.
+$("packs").addEventListener("click", async () => {
+  const button = $("packs");
+  button.disabled = true;
+  try {
+    for (const M of MODELS) {
+      status("Saving language pack: " + esc(M.name) + "…");
+      const response = await fetchModelFile(BASE + M.file);
+      if (!response.ok) throw new Error(M.file + ": " + response.status);
+      await response.arrayBuffer(); // finish consuming the response after Cache Storage has saved its clone
+    }
+    status("Both language packs are saved on this device. Persian, English, German and French are ready offline.");
+  } catch (err) {
+    status("Could not save all language packs: " + esc(err.message) + ". Keep the connection on and try again.");
+  } finally {
+    button.disabled = false;
+  }
+});
 
 // words as HTML: a space before each unless it is joined to the one before (Khmer syllables); words of paragraph pi are
 // clickable (play from there) and highlighted during playback once that paragraph has its audio
@@ -797,11 +783,13 @@ $("player").addEventListener("timeupdate", () => {
 // threads need the page cross-origin isolated (COOP / COEP headers), which a static host (GitHub Pages) can't send:
 // sw.js adds them to every response; the first visit reloads once it controls the page (once: if isolation still
 // fails, e.g. service workers off, the page runs on one thread)
-if (!self.crossOriginIsolated && window.isSecureContext && "serviceWorker" in navigator) {
-  navigator.serviceWorker.register("sw.js").then(() => navigator.serviceWorker.ready).then(() => {
-    let tried = false;
-    try { tried = sessionStorage.getItem("tinyasr.coi") === "1"; sessionStorage.setItem("tinyasr.coi", "1"); } catch {}
-    if (!tried) location.reload();
+if ("serviceWorker" in navigator && window.isSecureContext) {
+  navigator.serviceWorker.register("./sw.js", { scope: "./" }).then(() => navigator.serviceWorker.ready).then(() => {
+    if (!self.crossOriginIsolated) {
+      let tried = false;
+      try { tried = sessionStorage.getItem("tinyasr.coi") === "1"; sessionStorage.setItem("tinyasr.coi", "1"); } catch {}
+      if (!tried) location.reload();
+    }
   }).catch(err => console.warn("sw.js:", err));
 }
 boot().catch(err => status("Failed to start: " + esc(err.message)));
