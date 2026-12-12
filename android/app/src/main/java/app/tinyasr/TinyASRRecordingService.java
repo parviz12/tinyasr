@@ -38,6 +38,7 @@ public class TinyASRRecordingService extends Service {
             stopRecording();
             return START_NOT_STICKY;
         }
+        if (worker != null && worker.isAlive()) return START_NOT_STICKY;
         if (recording) return START_NOT_STICKY;
         createChannel();
         Notification notification = buildNotification();
@@ -68,6 +69,7 @@ public class TinyASRRecordingService extends Service {
             byte[] vad = readGzipAsset("models/silero_vad.onnx.gz");
             if (!TinyASRNative.loadModels(asr, vad)) throw new IllegalStateException("بارگذاری مدل بومی ناموفق بود.");
             if (!TinyASRNative.startSession(lang)) throw new IllegalStateException("ساخت نشست تشخیص گفتار ناموفق بود.");
+            if (!recording) return;
 
             int sampleRate = 16000;
             int min = AudioRecord.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_IN_MONO,
@@ -78,6 +80,7 @@ public class TinyASRRecordingService extends Service {
                     AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufferSize);
             if (audioRecord.getState() != AudioRecord.STATE_INITIALIZED)
                 throw new IllegalStateException("میکروفن قابل راه‌اندازی نیست.");
+            if (!recording) return;
             audioRecord.startRecording();
             short[] shorts = new short[1024];
             float[] pcm = new float[1024];
