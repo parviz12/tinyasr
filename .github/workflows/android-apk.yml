@@ -16,6 +16,10 @@ on:
       - 'models/tinylid.bin.gz'
       - '.github/workflows/android-apk.yml'
 
+concurrency:
+  group: tinyasr-android-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
