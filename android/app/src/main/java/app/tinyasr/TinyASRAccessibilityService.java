@@ -116,8 +116,10 @@ public class TinyASRAccessibilityService extends AccessibilityService {
                 float dy = event.getRawY() - downRawY;
                 if (!dragging && Math.hypot(dx, dy) > touchSlop) dragging = true;
                 if (dragging) {
-                    bubbleParams.x = Math.max(0, downWindowX + Math.round(dx));
-                    bubbleParams.y = Math.max(0, downWindowY - Math.round(dy));
+                    int maxX = Math.max(0, getResources().getDisplayMetrics().widthPixels - dp(28));
+                    int maxY = Math.max(0, getResources().getDisplayMetrics().heightPixels - dp(28));
+                    bubbleParams.x = Math.min(maxX, Math.max(0, downWindowX + Math.round(dx)));
+                    bubbleParams.y = Math.min(maxY, Math.max(0, downWindowY - Math.round(dy)));
                     try { windowManager.updateViewLayout(bubble, bubbleParams); } catch (Exception ignored) { }
                 }
                 return true;
