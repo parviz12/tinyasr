@@ -580,7 +580,8 @@ function showLid(r, sec, minP) {
 }
 
 
-$("model").onchange = fillLangs;\n$("lang").addEventListener("change", () => { if (window.AndroidIme) AndroidIme.setLanguage($("lang").value || "fa"); });
+$("model").onchange = fillLangs;
+$("lang").addEventListener("change", () => { if (window.AndroidIme) AndroidIme.setLanguage($("lang").value || "fa"); });
 $("mic").onclick = async () => {
   if (recording) { stopMic(); return; }
   fileMode = false; $("player").style.display = "none"; $("save").hidden = true;
