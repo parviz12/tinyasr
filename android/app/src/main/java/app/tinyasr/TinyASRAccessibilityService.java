@@ -54,9 +54,17 @@ public class TinyASRAccessibilityService extends AccessibilityService {
         if (service != null && text != null) service.mainHandler.post(() -> service.writeLiveText(text));
     }
 
-    public static void endLiveDictation() {
+    public static void endLiveDictation(String finalText) {
         TinyASRAccessibilityService service = instance;
         if (service != null) service.mainHandler.post(() -> {
+            String text = finalText == null ? "" : finalText.trim();
+            if (!text.isEmpty()) {
+                boolean inserted = service.liveAnchorStart >= 0 && service.writeLiveText(text);
+                if (!inserted) {
+                    setPendingText(text);
+                    service.pastePendingText();
+                }
+            }
             service.liveAnchorStart = -1;
             service.liveAnchorEnd = -1;
             service.lastLiveText = "";
@@ -214,27 +222,30 @@ public class TinyASRAccessibilityService extends AccessibilityService {
         root.recycle();
     }
 
-    private void writeLiveText(String text) {
-        if (liveAnchorStart < 0 || text.equals(lastLiveText)) return;
+    private boolean writeLiveText(String text) {
+        if (liveAnchorStart < 0 || text.equals(lastLiveText)) return liveAnchorStart >= 0;
         AccessibilityNodeInfo root = getRootInActiveWindow();
-        if (root == null) return;
+        if (root == null) return false;
         AccessibilityNodeInfo target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
         if (target == null || !target.isEditable()) {
             if (target != null) target.recycle();
             root.recycle();
-            return;
+            return false;
         }
         android.os.Bundle selection = new android.os.Bundle();
         selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, liveAnchorStart);
         selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, lastLiveText.isEmpty() ? liveAnchorEnd : liveAnchorStart + lastLiveText.length());
         boolean selected = target.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selection);
+        boolean pasted = false;
         if (selected) {
             ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
             clipboard.setPrimaryClip(ClipData.newPlainText("TinyASR", text));
-            if (target.performAction(AccessibilityNodeInfo.ACTION_PASTE)) lastLiveText = text;
+            pasted = target.performAction(AccessibilityNodeInfo.ACTION_PASTE);
+            if (pasted) lastLiveText = text;
         }
         target.recycle();
         root.recycle();
+        return pasted;
     }
 
     private void pastePendingText() {
