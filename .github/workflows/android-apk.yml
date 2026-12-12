@@ -85,7 +85,7 @@ jobs:
           cargo ndk -t arm64-v8a build --release --features c-api
           mkdir -p android/app/src/main/cpp/prebuilt/arm64-v8a
           cp target/aarch64-linux-android/release/libtinyasr.a android/app/src/main/cpp/prebuilt/arm64-v8a/libtinyasr.a
-          test -s android/app/src/main/jniLibs/arm64-v8a/libtinyasr.a
+          test -s android/app/src/main/cpp/prebuilt/arm64-v8a/libtinyasr.a
 
       - name: Build debug APK
         working-directory: android
