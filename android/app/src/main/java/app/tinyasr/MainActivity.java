@@ -57,7 +57,7 @@ public class MainActivity extends Activity {
                 try {
                     String path = u.getPath();
                     if (path == null || path.equals("/")) path = "/web/index.html";
-                    if (path.equals("/web")) path = "/web/index.html";
+                    if (path.equals("/web") || path.equals("/web/")) path = "/web/index.html";
                     String assetPath = path.startsWith("/") ? path.substring(1) : path;
                     InputStream stream = getAssets().open(assetPath);
                     String mime = mimeType(assetPath);
