@@ -56,6 +56,7 @@ progress { width: 160px; height: 8px; vertical-align: middle; }
     <select id="lang" disabled></select>
     <label class="file" id="filebtn">Transcribe a file…<input type="file" id="file" accept="audio/*,video/*" disabled></label>
     <button id="packs" type="button">Download both language packs (~63 MB)</button>
+    <button id="copy" disabled>Copy text</button>
     <button id="clear" disabled>Clear</button>
     <button id="save" hidden>Save audio</button>
   </div>
@@ -435,9 +436,20 @@ let follow = true;
 $("out").addEventListener("scroll", () => { const o = $("out"); follow = o.scrollTop + o.clientHeight >= o.scrollHeight - 40; });
 const frozenEl = document.createElement("span"), openEl = document.createElement("span"), tailEl = document.createElement("span");
 tailEl.className = "tail";
+function wordsText(ws) { return ws.map((w, i) => (i && !w.join ? " " : "") + w.text).join(""); }
+function transcriptText() {
+  const parts = paras.map(wordsText).filter(Boolean);
+  const live = [...openW, ...tail], liveText = wordsText(live);
+  if (liveText) {
+    if (parts.length) parts[parts.length - 1] += (live[0] && !live[0].join ? " " : "") + liveText;
+    else parts.push(liveText);
+  }
+  return parts.join("\\n\\n");
+}
 function show() {
-  const out = $("out");
-  if (!frozen.length && !openW.length && !tail.length) { out.innerHTML = '<span class="empty">Transcript appears here. Record, or drop an audio or video file on the page.</span>'; return; }
+  const out = $("out"), copy = $("copy");
+  if (!frozen.length && !openW.length && !tail.length) { out.innerHTML = '<span class="empty">Transcript appears here. Record, or drop an audio or video file on the page.</span>'; copy.disabled = true; return; }
+  copy.disabled = !transcriptText().trim();
   if (!out.contains(frozenEl)) { out.innerHTML = ""; out.append(frozenEl, openEl, tailEl); }
   openEl.innerHTML = (frozen.length && openW.length && !openW[0].join ? " " : "") + spans(openW);
   tailEl.innerHTML = tail.length ? ((frozen.length || openW.length) && !tail[0].join ? " " : "") + spans(tail) : "";
@@ -766,6 +778,21 @@ $("file").onchange = () => $("file").files[0] && transcribeFile($("file").files[
 document.addEventListener("dragover", ev => ev.preventDefault());
 document.addEventListener("drop", ev => { ev.preventDefault(); ev.dataTransfer.files[0] && transcribeFile(ev.dataTransfer.files[0]); });
 $("clear").onclick = clearText;
+$("copy").onclick = async () => {
+  const text = transcriptText().trim();
+  if (!text) return;
+  try {
+    if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(text);
+    else {
+      const area = document.createElement("textarea");
+      area.value = text; area.style.position = "fixed"; area.style.opacity = "0";
+      document.body.append(area); area.select();
+      if (!document.execCommand("copy")) throw new Error("Copy failed");
+      area.remove();
+    }
+    status("Transcript copied to clipboard.");
+  } catch (err) { status("Could not copy text: " + esc(err.message)); }
+};
 $("out").addEventListener("click", ev => {
   const w = ev.target.closest(".w.click"); if (!w) return;
   const pl = $("player"), t = +w.dataset.t;
