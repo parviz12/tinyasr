@@ -226,7 +226,7 @@ public class TinyASRAccessibilityService extends AccessibilityService {
         }
         android.os.Bundle selection = new android.os.Bundle();
         selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, liveAnchorStart);
-        selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, liveAnchorStart + lastLiveText.length());
+        selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, lastLiveText.isEmpty() ? liveAnchorEnd : liveAnchorStart + lastLiveText.length());
         boolean selected = target.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selection);
         if (selected) {
             ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
