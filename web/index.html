@@ -57,6 +57,7 @@ progress { width: 160px; height: 8px; vertical-align: middle; }
     <label class="file" id="filebtn">Transcribe a file…<input type="file" id="file" accept="audio/*,video/*" disabled></label>
     <button id="packs" type="button">Download both language packs (~63 MB)</button>
     <button id="copy" disabled>Copy text</button>
+    <button id="insert" class="primary" hidden disabled>Insert into app</button>
     <button id="clear" disabled>Clear</button>
     <button id="save" hidden>Save audio</button>
   </div>
@@ -778,6 +779,14 @@ $("file").onchange = () => $("file").files[0] && transcribeFile($("file").files[
 document.addEventListener("dragover", ev => ev.preventDefault());
 document.addEventListener("drop", ev => { ev.preventDefault(); ev.dataTransfer.files[0] && transcribeFile(ev.dataTransfer.files[0]); });
 $("clear").onclick = clearText;
+$("insert").hidden = new URLSearchParams(location.search).get("ime") !== "1" || !window.AndroidIme;
+$("insert").onclick = () => {
+  const text = transcriptText().trim();
+  if (!text || !window.AndroidIme) return;
+  $("insert").disabled = true;
+  $("status").textContent = "Returning text to the previous app…";
+  window.AndroidIme.commitText(text);
+};
 $("copy").onclick = async () => {
   const text = transcriptText().trim();
   if (!text) return;
