@@ -20,6 +20,7 @@ import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.io.IOException;
 import java.util.zip.GZIPInputStream;
 
 /** Records 16 kHz mono audio and feeds the native Rust streaming recognizer. */
@@ -64,9 +65,9 @@ public class TinyASRRecordingService extends Service {
             }
             String lang = getSharedPreferences("tinyasr", MODE_PRIVATE).getString("language", "fa");
             String modelFile = ("de".equals(lang) || "fr".equals(lang))
-                    ? "models/fr-de.tzf.gz" : "models/en-fa.tzf.gz";
-            byte[] asr = readGzipAsset(modelFile);
-            byte[] vad = readGzipAsset("models/silero_vad.onnx.gz");
+                    ? "models/fr-de.tzf" : "models/en-fa.tzf";
+            byte[] asr = readModelAsset(modelFile);
+            byte[] vad = readModelAsset("models/silero_vad.onnx");
             if (!TinyASRNative.loadModels(asr, vad)) throw new IllegalStateException("بارگذاری مدل بومی ناموفق بود.");
             if (!TinyASRNative.startSession(lang)) throw new IllegalStateException("ساخت نشست تشخیص گفتار ناموفق بود.");
             if (!recording) return;
@@ -130,6 +131,18 @@ public class TinyASRRecordingService extends Service {
             if (value.isEmpty()) continue;
             if (transcript.length() > 0 && !word.optBoolean("join", false)) transcript.append(' ');
             transcript.append(value);
+        }
+    }
+
+    private byte[] readModelAsset(String rawName) throws Exception {
+        try (InputStream raw = getAssets().open(rawName);
+             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[65536];
+            int n;
+            while ((n = raw.read(buffer)) != -1) out.write(buffer, 0, n);
+            return out.toByteArray();
+        } catch (IOException missingRawAsset) {
+            return readGzipAsset(rawName + ".gz");
         }
     }
 
