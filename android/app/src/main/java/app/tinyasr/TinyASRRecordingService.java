@@ -33,8 +33,6 @@ public class TinyASRRecordingService extends Service {
     private Thread worker;
     private final StringBuilder transcript = new StringBuilder();
 
-    public static void toggle(ServiceContext context) { }
-
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && ACTION_TOGGLE.equals(intent.getAction()) && recording) {
             stopRecording();
@@ -63,10 +61,12 @@ public class TinyASRRecordingService extends Service {
                 stopSelf();
                 return;
             }
-            byte[] asr = readGzipAsset("models/en-fa.tzf.gz");
+            String lang = getSharedPreferences("tinyasr", MODE_PRIVATE).getString("language", "fa");
+            String modelFile = ("de".equals(lang) || "fr".equals(lang))
+                    ? "models/fr-de.tzf.gz" : "models/en-fa.tzf.gz";
+            byte[] asr = readGzipAsset(modelFile);
             byte[] vad = readGzipAsset("models/silero_vad.onnx.gz");
             if (!TinyASRNative.loadModels(asr, vad)) throw new IllegalStateException("بارگذاری مدل بومی ناموفق بود.");
-            String lang = getSharedPreferences("tinyasr", MODE_PRIVATE).getString("language", "fa");
             if (!TinyASRNative.startSession(lang)) throw new IllegalStateException("ساخت نشست تشخیص گفتار ناموفق بود.");
 
             int sampleRate = 16000;
@@ -185,5 +185,4 @@ public class TinyASRRecordingService extends Service {
     }
     @Override public IBinder onBind(Intent intent) { return null; }
 
-    private interface ServiceContext {}
 }
