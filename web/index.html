@@ -55,6 +55,7 @@ progress { width: 160px; height: 8px; vertical-align: middle; }
     <select id="model" disabled></select>
     <select id="lang" disabled></select>
     <label class="file" id="filebtn">Transcribe a file…<input type="file" id="file" accept="audio/*,video/*" disabled></label>
+    <button id="packs" type="button">Download both language packs (~63 MB)</button>
     <button id="clear" disabled>Clear</button>
     <button id="save" hidden>Save audio</button>
   </div>
@@ -357,6 +358,7 @@ $("lang").addEventListener("change", () => {
 });
 
 async function boot() {
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   $("model").insertAdjacentHTML("beforeend", `<option value="auto">Auto-detect language</option>`);
   for (const [i, M] of MODELS.entries()) $("model").insertAdjacentHTML("beforeend", `<option value="${i}">${esc(M.name)}</option>`);
   $("model").value = "auto";
@@ -399,6 +401,25 @@ function getModel(i) {
   })();
   return p;
 }
+
+// Download both selected language models in advance so all four languages are available offline.
+$("packs").addEventListener("click", async () => {
+  const button = $("packs");
+  button.disabled = true;
+  try {
+    for (const M of MODELS) {
+      status("Saving language pack: " + esc(M.name) + "…");
+      const response = await fetchCachedModel(BASE + M.file);
+      if (!response.ok) throw new Error(M.file + ": " + response.status);
+      await response.arrayBuffer(); // finish consuming the response after Cache Storage has saved its clone
+    }
+    status("Both language packs are saved on this device. Persian, English, German and French are ready offline.");
+  } catch (err) {
+    status("Could not save all language packs: " + esc(err.message) + ". Keep the connection on and try again.");
+  } finally {
+    button.disabled = false;
+  }
+});
 
 // words as HTML: a space before each unless it is joined to the one before (Khmer syllables); words of paragraph pi are
 // clickable (play from there) and highlighted during playback once that paragraph has its audio
