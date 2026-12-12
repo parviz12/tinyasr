@@ -338,7 +338,7 @@ function lastLang() {
   const ui = (navigator.language || "en").slice(0, 2);
   return l in MODEL_OF ? l : ui in MODEL_OF ? ui : "en";
 }
-function saveLang(l) { try { localStorage.setItem("tinyasr.lang", l); } catch {} }
+function saveLang(l) { try { localStorage.setItem("tinyasr.lang", l); } catch {} if (window.AndroidIme) AndroidIme.setLanguage(l); }
 
 let worker, recording = null, recAudio = [], fileMode = false, ready = false;
 let paras = [[]], frozen = [], openW = [], tail = [];  // frozen words, per recording (paragraph)
