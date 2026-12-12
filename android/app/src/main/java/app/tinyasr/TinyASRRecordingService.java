@@ -102,7 +102,7 @@ public class TinyASRRecordingService extends Service {
                 for (int i = 0; i < n; i++) pcm[i] = shorts[i] / 32768.0f;
                 consume(TinyASRNative.push(java.util.Arrays.copyOf(pcm, n)));
             }
-        } catch (Exception e) {
+        } catch (Exception | LinkageError e) {
             failed = true;
             Log.e(TAG, "Recording failed", e);
             notifyFailure(e.getMessage() == null ? "خطا در ضبط یا تشخیص گفتار" : e.getMessage());
@@ -112,8 +112,8 @@ public class TinyASRRecordingService extends Service {
                 audioRecord.release();
                 audioRecord = null;
             }
-            try { consume(TinyASRNative.finish()); } catch (Exception ignored) {}
-            TinyASRNative.release();
+            try { consume(TinyASRNative.finish()); } catch (Throwable ignored) {}
+            try { TinyASRNative.release(); } catch (Throwable ignored) {}
             String result = transcript.toString().trim();
             if (!result.isEmpty()) TinyASRAccessibilityService.deliverText(result);
             TinyASRAccessibilityService.setBubbleStatus(failed ? "!" : "T",
