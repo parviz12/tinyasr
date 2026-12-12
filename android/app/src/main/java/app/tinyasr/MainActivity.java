@@ -158,7 +158,7 @@ public class MainActivity extends Activity {
         @Override public Response serve(IHTTPSession session) {
             String path = session.getUri();
             if (path == null || path.equals("/")) path = "/web/index.html";
-            if (path.equals("/web")) path = "/web/index.html";
+            if (path.equals("/web") || path.equals("/web/")) path = "/web/index.html";
             try {
                 InputStream stream = getAssets().open(path.substring(1));
                 Response response = newFixedLengthResponse(Response.Status.OK, mimeType(path), stream, stream.available());
