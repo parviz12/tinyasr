@@ -1,0 +1,62 @@
+name: Build TinyASR Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ android-apk ]
+    paths:
+      - 'android/**'
+      - 'web/**'
+      - 'models/en-fa.tzf.gz'
+      - 'models/fr-de.tzf.gz'
+      - 'models/silero_vad.onnx.gz'
+      - 'models/tinylid.bin.gz'
+      - '.github/workflows/android-apk.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Prepare offline app assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p android/app/src/main/assets/web android/app/src/main/assets/models
+          cp web/index.html web/sw.js web/manifest.webmanifest web/icon.svg \
+             web/tinyasr.wasm web/tinyasr-relaxed.wasm web/tinyasr-mt.wasm \
+             web/tinyasr-mt-relaxed.wasm web/tinylid.wasm \
+             android/app/src/main/assets/web/
+          cp models/en-fa.tzf.gz models/fr-de.tzf.gz models/silero_vad.onnx.gz models/tinylid.bin.gz \
+             android/app/src/main/assets/models/
+          test -s android/app/src/main/assets/web/index.html
+          test -s android/app/src/main/assets/models/en-fa.tzf.gz
+          test -s android/app/src/main/assets/models/fr-de.tzf.gz
+
+      - name: Build debug APK
+        working-directory: android
+        run: gradle --no-daemon :app:assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: tinyasr-android-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
