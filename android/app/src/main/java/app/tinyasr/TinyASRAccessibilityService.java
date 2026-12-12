@@ -205,6 +205,9 @@ public class TinyASRAccessibilityService extends AccessibilityService {
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
 
     private void captureLiveAnchor() {
+        liveAnchorStart = -1;
+        liveAnchorEnd = -1;
+        lastLiveText = "";
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) return;
         AccessibilityNodeInfo target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
@@ -216,14 +219,15 @@ public class TinyASRAccessibilityService extends AccessibilityService {
             if (start < 0 || end < 0) start = end = length;
             liveAnchorStart = Math.min(start, end);
             liveAnchorEnd = Math.max(start, end);
-            lastLiveText = "";
         }
         if (target != null) target.recycle();
         root.recycle();
     }
 
     private boolean writeLiveText(String text) {
-        if (liveAnchorStart < 0 || text.equals(lastLiveText)) return liveAnchorStart >= 0;
+        if (text == null || text.isEmpty()) return false;
+        if (text.equals(lastLiveText)) return true;
+
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) return false;
         AccessibilityNodeInfo target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
@@ -232,17 +236,44 @@ public class TinyASRAccessibilityService extends AccessibilityService {
             root.recycle();
             return false;
         }
+
+        // The overlay can start recording before Android exposes the focused editor.
+        // Capture the cursor lazily on the first partial result as a second chance.
+        if (liveAnchorStart < 0) {
+            CharSequence value = target.getText();
+            int length = value == null ? 0 : value.length();
+            int start = target.getTextSelectionStart();
+            int end = target.getTextSelectionEnd();
+            if (start < 0 || end < 0) start = end = length;
+            liveAnchorStart = Math.min(start, end);
+            liveAnchorEnd = Math.max(start, end);
+            lastLiveText = "";
+        }
+
         android.os.Bundle selection = new android.os.Bundle();
         selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, liveAnchorStart);
-        selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, lastLiveText.isEmpty() ? liveAnchorEnd : liveAnchorStart + lastLiveText.length());
+        selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT,
+                lastLiveText.isEmpty() ? liveAnchorEnd : liveAnchorStart + lastLiveText.length());
         boolean selected = target.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selection);
-        boolean pasted = false;
-        if (selected) {
-            ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-            clipboard.setPrimaryClip(ClipData.newPlainText("TinyASR", text));
-            pasted = target.performAction(AccessibilityNodeInfo.ACTION_PASTE);
-            if (pasted) lastLiveText = text;
+
+        ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        String insertion = text;
+        if (!selected && !lastLiveText.isEmpty()) {
+            // If this editor refuses selection updates, append only the newly recognized suffix.
+            // This preserves live feedback instead of waiting until recording stops.
+            int common = 0;
+            int limit = Math.min(lastLiveText.length(), text.length());
+            while (common < limit && lastLiveText.charAt(common) == text.charAt(common)) common++;
+            insertion = text.substring(common);
         }
+        if (insertion.isEmpty()) {
+            target.recycle();
+            root.recycle();
+            return true;
+        }
+        clipboard.setPrimaryClip(ClipData.newPlainText("TinyASR", insertion));
+        boolean pasted = target.performAction(AccessibilityNodeInfo.ACTION_PASTE);
+        if (pasted) lastLiveText = text;
         target.recycle();
         root.recycle();
         return pasted;
