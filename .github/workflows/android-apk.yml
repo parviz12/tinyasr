@@ -1,4 +1,5 @@
 name: Build TinyASR Android APK
+# Rebuild with the Android WebView microphone permission fix
 
 on:
   workflow_dispatch:
