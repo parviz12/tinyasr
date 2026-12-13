@@ -542,6 +542,7 @@ function onWorker(ev) {
     loaded[m.file] = true; $("dl").hidden = true; loading[m.file].done();
   } else if (m.type === "error") {
     status("Error: " + esc(m.text));
+    if (fileMode && currentFile) finishCurrentFile({canceled:true,decodeError:true,lang:langs(),rtf:0}).catch(err => status("Save failed: " + esc(err.message)));
   } else if (m.type === "events") {
     if (m.reset) { paras[paras.length - 1].length = 0; openW = []; tail = []; renderFrozen(); }  // in place: rec.para stays this array
     for (const e of m.ev) {
@@ -804,7 +805,7 @@ $("save").onclick = () => {
 function startFileQueue(files) {
   if (!ready || recording) return;
   fileQueue = files.slice(); queueIndex = -1; stopQueue = false;
-  $("stop-file").hidden = false;
+  $("stop-file").disabled = false; $("stop-file").hidden = false;
   updateQueue("Queued " + fileQueue.length + " file(s).");
   processNextFile();
 }
@@ -865,7 +866,6 @@ async function processNextFile() {
     status("Transcribing…");
     worker.postMessage({ type:"file", file, x, langs:codes(file,L), cancelBuffer:cancelBuffer.buffer }, [x.buffer]);
   } catch (err) {
-    try { await tmp?.close(); } catch {}
     status("Could not decode " + esc(f.name) + ": " + esc(err.message));
     await finishCurrentFile({canceled:true,lang:langs(),rtf:0,decodeError:true});
   }
@@ -912,7 +912,7 @@ async function finishCurrentFile(meta) {
   else if (meta.canceled) status("Stopped " + esc(f.name) + "; partial output saved.");
   else status(`Saved ${esc(f.name)}. ${(1 / Math.max(meta.rtf,0.0001)).toFixed(1)}× real-time speed.`);
   currentFile = null; cancelBuffer = null;
-  if (stopQueue || meta.canceled || meta.decodeError) stopQueue = true;
+  if (meta.canceled) stopQueue = true;
   await new Promise(resolve => setTimeout(resolve,80));
   processNextFile();
 }
