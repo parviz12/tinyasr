@@ -549,7 +549,7 @@ function onWorker(ev) {
     busy(false);
   }
 }
-function busy(b) { ["mic", "model", "lang", "file"].forEach(id => $(id).disabled = b); }
+function busy(b) { ["mic", "model", "lang", "file"].forEach(id => $(id).disabled = b); document.querySelectorAll("#lang-switch button").forEach(button => button.disabled = b || !ready); }
 function langs() { if (auto()) return lastLang(); const M = MODELS[+$("model").value]; return $("lang").value || M.langs.join(","); }
 
 // ---- language auto-detect (tinylid) ----
