@@ -813,7 +813,7 @@ function updateQueue(note = "") {
   const done = Math.max(0, queueIndex);
   $("queue").textContent = [note, ...fileQueue.map((f,i) =>
     (i < queueIndex ? "✓ " : i === queueIndex ? "▶ " : "• ") + f.name
-  )].filter(Boolean).join("\\n");
+  )].filter(Boolean).join("\n");
 }
 async function processNextFile() {
   if (stopQueue || queueIndex + 1 >= fileQueue.length) {
@@ -882,8 +882,8 @@ function makeSrt() {
     const start = Math.min(...ws.map(w => w.start));
     const end = Math.max(...ws.map(w => w.end));
     const line = ws.map((w,j) => (j && !w.join ? " " : "") + w.text).join("").trim();
-    return (i+1) + "\\n" + srtTime(start) + " --> " + srtTime(Math.max(end,start+0.15)) + "\\n" + line;
-  }).join("\\n\\n") + "\\n";
+    return (i+1) + "\n" + srtTime(start) + " --> " + srtTime(Math.max(end,start+0.15)) + "\n" + line;
+  }).join("\\n\\n") + "\n";
 }
 async function saveGeneratedOutput(file, text, ext, mime) {
   if (!text.trim()) return;
