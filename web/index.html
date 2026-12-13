@@ -451,7 +451,7 @@ function transcriptText() {
 }
 let manuallyEdited = false;
 function outputText() {
-  return manuallyEdited ? $("out").innerText.replace(/\\u00a0/g, " ").trim() : transcriptText().trim();
+  return manuallyEdited ? $("out").innerText.trim() : transcriptText().trim();
 }
 $("out").addEventListener("input", () => {
   manuallyEdited = true;
@@ -461,6 +461,7 @@ $("out").addEventListener("input", () => {
 });
 function show() {
   const out = $("out"), copy = $("copy"), insert = $("insert");
+  if (manuallyEdited) { const hasText = !!outputText(); copy.disabled = !hasText; if (insert) insert.disabled = !hasText; return; }
   if (!frozen.length && !openW.length && !tail.length) { out.innerHTML = '<span class="empty">Transcript appears here. Record, or drop an audio or video file on the page.</span>'; copy.disabled = true; if (insert) insert.disabled = true; return; }
   const hasText = !!transcriptText().trim();
   copy.disabled = !hasText;
