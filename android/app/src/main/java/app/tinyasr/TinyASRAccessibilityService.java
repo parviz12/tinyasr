@@ -255,17 +255,23 @@ public class TinyASRAccessibilityService extends AccessibilityService {
             lastLiveText = "";
         }
 
-        android.os.Bundle selection = new android.os.Bundle();
-        selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, liveAnchorStart);
-        selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT,
-                lastLiveText.isEmpty() ? liveAnchorEnd : liveAnchorStart + lastLiveText.length());
-        boolean selected = target.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selection);
-
         ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-        // Do not append a guessed suffix when selection is unsupported. Partial
-        // hypotheses are revised by the recognizer; suffix-appending leaves stale
-        // fragments and duplicates in the editor. Only write when the exact previous
-        // live range can be selected and replaced.
+        boolean selected = true;
+
+        // The first hypothesis is inserted at the current cursor. Requiring
+        // ACTION_SET_SELECTION for an empty range prevents live dictation in
+        // editors (including Samsung/Android fields) that reject collapsed-range
+        // selection even though ACTION_PASTE is supported.
+        if (!lastLiveText.isEmpty()) {
+            android.os.Bundle selection = new android.os.Bundle();
+            selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, liveAnchorStart);
+            selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT,
+                    liveAnchorStart + lastLiveText.length());
+            selected = target.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selection);
+        }
+
+        // If a previous hypothesis exists and its exact range cannot be selected,
+        // do not append a second copy or corrupt the destination field.
         if (!selected) {
             target.recycle();
             root.recycle();
