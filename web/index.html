@@ -887,7 +887,7 @@ function makeSrt() {
 }
 async function saveGeneratedOutput(file, text, ext, mime) {
   if (!text.trim()) return;
-  const safe = file.name.replace(/\\.[^.]*$/, "").replace(/[\\/:*?"<>|]/g,"_").slice(0,100) || "transcript";
+  const safe = file.name.replace(/\.[^.]*$/, "").replace(/[\\/:*?"<>|]/g,"_").slice(0,100) || "transcript";
   const name = safe + (ext === "srt" ? ".srt" : ".txt");
   if (window.AndroidIme?.saveOutput) {
     const ok = AndroidIme.saveOutput(name, mime, text);
