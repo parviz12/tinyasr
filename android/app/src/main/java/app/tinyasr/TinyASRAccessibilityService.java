@@ -59,8 +59,13 @@ public class TinyASRAccessibilityService extends AccessibilityService {
         if (service != null) service.mainHandler.post(() -> {
             String text = finalText == null ? "" : finalText.trim();
             if (!text.isEmpty()) {
-                boolean inserted = service.liveAnchorStart >= 0 && service.writeLiveText(text);
-                if (!inserted) {
+                // If any live text was already inserted, never paste the whole final
+                // transcript again: that would duplicate the partial text. Try to
+                // replace the live range; if the editor refuses selection, leave the
+                // already inserted text untouched rather than corrupting the field.
+                if (!service.lastLiveText.isEmpty()) {
+                    service.writeLiveText(text);
+                } else {
                     setPendingText(text);
                     service.pastePendingText();
                 }
@@ -257,21 +262,16 @@ public class TinyASRAccessibilityService extends AccessibilityService {
         boolean selected = target.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selection);
 
         ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-        String insertion = text;
-        if (!selected && !lastLiveText.isEmpty()) {
-            // If this editor refuses selection updates, append only the newly recognized suffix.
-            // This preserves live feedback instead of waiting until recording stops.
-            int common = 0;
-            int limit = Math.min(lastLiveText.length(), text.length());
-            while (common < limit && lastLiveText.charAt(common) == text.charAt(common)) common++;
-            insertion = text.substring(common);
-        }
-        if (insertion.isEmpty()) {
+        // Do not append a guessed suffix when selection is unsupported. Partial
+        // hypotheses are revised by the recognizer; suffix-appending leaves stale
+        // fragments and duplicates in the editor. Only write when the exact previous
+        // live range can be selected and replaced.
+        if (!selected) {
             target.recycle();
             root.recycle();
-            return true;
+            return false;
         }
-        clipboard.setPrimaryClip(ClipData.newPlainText("TinyASR", insertion));
+        clipboard.setPrimaryClip(ClipData.newPlainText("TinyASR", text));
         boolean pasted = target.performAction(AccessibilityNodeInfo.ACTION_PASTE);
         if (pasted) lastLiveText = text;
         target.recycle();
