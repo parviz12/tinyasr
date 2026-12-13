@@ -36,6 +36,8 @@ button.on { background: var(--live); border-color: var(--live); color: #fff; }
 .lang-switch button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 button:disabled, select:disabled { opacity: .5; cursor: default; }
 label.file input { display: none; }
+#queue { color:var(--muted); font-size:12px; margin:6px 0; white-space:pre-wrap; }
+#stop-file { background:var(--live); color:#fff; border-color:var(--live); }
 #status { color: var(--muted); font-size: 13px; min-height: 20px; margin: 8px 0; }
 #lid { color: var(--muted); font-size: 12px; margin: -4px 0 8px; font-variant-numeric: tabular-nums; }
 #player { width: 100%; margin: 8px 0; display: none; max-height: 360px; border-radius: 8px; }
@@ -67,7 +69,10 @@ progress { width: 160px; height: 8px; vertical-align: middle; }
     </div>
     <select id="model" disabled hidden></select>
     <select id="lang" disabled hidden></select>
-    <label class="file" id="filebtn">Transcribe a file…<input type="file" id="file" accept="audio/*,video/*" disabled></label>
+    <label class="file" id="filebtn">Select audio/video files…<input type="file" id="file" accept="audio/*,video/*" multiple disabled></label>
+    <select id="format" aria-label="Output format"><option value="txt">Save as text (TXT)</option><option value="srt">Save as subtitles (SRT)</option></select>
+    <button id="stop-file" type="button" hidden>Stop processing</button>
+    <select id="speed" aria-label="Playback speed"><option value="0.5">0.5×</option><option value="1" selected>1× speed</option><option value="1.5">1.5×</option><option value="2">2×</option><option value="3">3×</option></select>
     <button id="packs" type="button">Download both language packs (~63 MB)</button>
     <button id="copy" disabled>Copy text</button>
     <button id="insert" class="primary" hidden disabled>Insert into app</button>
@@ -76,6 +81,7 @@ progress { width: 160px; height: 8px; vertical-align: middle; }
   </div>
   <div id="dl" hidden></div>
   <div id="status">Loading…</div>
+  <div id="queue" aria-live="polite"></div>
   <div id="lid" hidden></div>
   <video id="player" controls></video>
   <div id="out" contenteditable="true" role="textbox" aria-label="متن تشخیص‌داده‌شده؛ قابل ویرایش" aria-multiline="true" inputmode="text" spellcheck="true"><span class="empty">Transcript appears here. Record, or drop an audio or video file on the page.</span></div>
@@ -110,7 +116,7 @@ function withPcm(a, f) {
   new Float32Array(MEM.buffer, p, a.length).set(a);
   try { return f(p); } finally { x.tinyasr_dealloc(p, a.length * 4); }
 }
-let vad = null, para = null;
+let vad = null, para = null, fileCancel = null;
 
 function load(file, buf) {
   if (models[file]) return;
@@ -188,13 +194,17 @@ onmessage = ev => {
       const t = performance.now(), l = cstr(m.langs);
       const f = withPcm(m.x, p => x.tinyasr_file_new(models[m.file], p, m.x.length, l[0], BEAM));
       free(l);
-      for (let r; (r = x.tinyasr_file_next(f));) {
+      fileCancel = m.cancelBuffer ? new Int32Array(m.cancelBuffer) : null;
+      let r;
+      while ((!fileCancel || Atomics.load(fileCancel, 0) === 0) && (r = x.tinyasr_file_next(f))) {
         postMessage({ type: "events", ev: [{ type: "commit", words: JSON.parse(str(r)) }] });
         postMessage({ type: "progress", done: x.tinyasr_file_progress(f), lang: str(x.tinyasr_file_lang(f)) });
       }
       const lang = str(x.tinyasr_file_lang(f));
       x.tinyasr_file_free(f);
-      postMessage({ type: "filedone", rtf: (performance.now() - t) / 1000 / (m.x.length / 16000), lang });
+      const canceled = !!(fileCancel && Atomics.load(fileCancel, 0) !== 0);
+      fileCancel = null;
+      postMessage({ type: "filedone", canceled, rtf: (performance.now() - t) / 1000 / (m.x.length / 16000), lang });
     }
   } catch (err) { postMessage({ type: "error", text: String(err && err.stack || err) }); }
 };
@@ -355,6 +365,7 @@ function lastLang() {
 function saveLang(l) { try { localStorage.setItem("tinyasr.lang", l); } catch {} if (window.AndroidIme) AndroidIme.setLanguage(l); updateLanguageButtons(); }
 
 let worker, recording = null, recAudio = [], fileMode = false, ready = false;
+let fileQueue = [], queueIndex = -1, currentFile = null, fileCues = [], stopQueue = false, cancelBuffer = null;
 let paras = [[]], frozen = [], openW = [], tail = [];  // frozen words, per recording (paragraph)
 const loaded = {}, loading = {};
 
@@ -535,7 +546,9 @@ function onWorker(ev) {
     if (m.reset) { paras[paras.length - 1].length = 0; openW = []; tail = []; renderFrozen(); }  // in place: rec.para stays this array
     for (const e of m.ev) {
       if (e.type === "commit") {
-        paras[paras.length - 1].push(...e.words); renderFrozen(); openW = []; tail = [];
+        paras[paras.length - 1].push(...e.words);
+        if (fileMode && currentFile) fileCues.push(e.words.slice());
+        renderFrozen(); openW = []; tail = [];
       } else if (e.type === "replace") {
         const cur = paras[paras.length - 1]; cur.splice(0, cur.length, ...e.words); renderFrozen(); openW = []; tail = [];
       } else if (e.type === "partial") { openW = e.open; tail = e.tail; }
@@ -545,11 +558,10 @@ function onWorker(ev) {
   } else if (m.type === "progress") {
     status(`Transcribing… <progress value="${m.done}" max="1"></progress> ${(100 * m.done).toFixed(0)}%`);
   } else if (m.type === "filedone") {
-    status(`Done (${esc(langName(m.lang))}): ${(1 / m.rtf).toFixed(1)}× faster than real time on this device. Click a word to play from it.`);
-    busy(false);
+    finishCurrentFile(m).catch(err => { status("Could not save output: " + esc(err.message)); busy(false); });
   }
 }
-function busy(b) { ["mic", "model", "lang", "file"].forEach(id => $(id).disabled = b); document.querySelectorAll("#lang-switch button").forEach(button => button.disabled = b || !ready); }
+function busy(b) { ["mic", "model", "lang", "file"].forEach(id => $(id).disabled = b); document.querySelectorAll("#lang-switch button").forEach(button => button.disabled = b || !ready); $("format").disabled = b; }
 function langs() { if (auto()) return lastLang(); const M = MODELS[+$("model").value]; return $("lang").value || M.langs.join(","); }
 
 // ---- language auto-detect (tinylid) ----
@@ -789,26 +801,49 @@ $("save").onclick = () => {
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 };
 
-async function transcribeFile(f) {
-  if (!ready) return;
-  if (recording) stopMic();
-  fileMode = true; clearText(); $("save").hidden = true;
-  const pl = $("player"); pl.src = URL.createObjectURL(f); pl.style.display = "block"; pl.dataset.p = "0";
+function startFileQueue(files) {
+  if (!ready || recording) return;
+  fileQueue = files.slice(); queueIndex = -1; stopQueue = false;
+  $("stop-file").hidden = false;
+  updateQueue("Queued " + fileQueue.length + " file(s).");
+  processNextFile();
+}
+function updateQueue(note = "") {
+  const done = Math.max(0, queueIndex);
+  $("queue").textContent = [note, ...fileQueue.map((f,i) =>
+    (i < queueIndex ? "✓ " : i === queueIndex ? "▶ " : "• ") + f.name
+  )].filter(Boolean).join("\\n");
+}
+async function processNextFile() {
+  if (stopQueue || queueIndex + 1 >= fileQueue.length) {
+    $("stop-file").hidden = true; busy(false);
+    status(stopQueue ? "Processing stopped. Completed files were saved." : "All files processed.");
+    return;
+  }
+  queueIndex++; currentFile = fileQueue[queueIndex]; fileCues = [];
+  clearText(); manuallyEdited = false; fileMode = true; $("save").hidden = true;
+  updateQueue("Processing " + (queueIndex+1) + " of " + fileQueue.length);
+  const f = currentFile, pl = $("player");
+  if (pl.src && pl.src.startsWith("blob:")) URL.revokeObjectURL(pl.src);
+  pl.src = URL.createObjectURL(f); pl.style.display = "block"; pl.dataset.p = "0";
   paraSrc[0] = pl.src;
   const video = f.type.startsWith("video");
   pl.style.height = video ? "" : "54px"; pl.style.background = video ? "#000" : "transparent";
-  busy(true);
+  busy(true); $("stop-file").hidden = false;
+  cancelBuffer = new Int32Array(new SharedArrayBuffer(4));
   try {
     const mi = +$("model").value;
     status(`Decoding ${esc(f.name)}…`);
-    const tmp = new AudioContext(), dec = await tmp.decodeAudioData(await f.arrayBuffer()); tmp.close();
-    const off = new OfflineAudioContext(1, Math.ceil(dec.duration * 16000), 16000);
+    const tmp = new AudioContext();
+    const dec = await tmp.decodeAudioData(await f.arrayBuffer());
+    const duration = dec.duration;
+    const off = new OfflineAudioContext(1, Math.ceil(duration * 16000), 16000);
     const s = off.createBufferSource(); s.buffer = dec; s.connect(off.destination); s.start();
-    const x = (await off.startRendering()).getChannelData(0).slice();
+    const rendered = await off.startRendering();
+    const x = rendered.getChannelData(0).slice();
+    await tmp.close();
     let L = auto() ? null : langs(), file = MODELS[mi]?.file;
     if (auto()) {
-      // all the speech tinylid can take (<= 30 s; the more it hears, the surer it is), else the shorter windows; else the
-      // remembered language
       let r = null;
       const sp = speechOnly(x).length / 16000;
       let first = null;
@@ -819,22 +854,79 @@ async function transcribeFile(f) {
         if (r?.sure) break;
       }
       let mi2;
-      if (r?.sure && r.lang in MODEL_OF) { L = r.lang; mi2 = MODEL_OF[L]; saveLang(L); status(`Detected ${esc(langName(L))} (${Math.round(100 * r.p)}%)…`); }
+      if (r?.sure && r.lang in MODEL_OF) { L = r.lang; mi2 = MODEL_OF[L]; saveLang(L); }
       else {
         const c = first && !first.sure ? candidates(first, lastLang()) : null;
-        if (c) { L = c.langs.join(","); mi2 = c.mi; status(`Language not clear; the recognizer picks among ${c.langs.map(langName).map(esc).join(" / ")}…`); }
-        else { L = lastLang(); mi2 = MODEL_OF[L]; status(r?.sure ? `This sounds like ${esc(langName(r.lang))}, which no model recognizes yet; using ${esc(langName(L))}…` : `Language not clear; using ${esc(langName(L))}…`); }
+        if (c) { L = c.langs.join(","); mi2 = c.mi; }
+        else { L = lastLang(); mi2 = MODEL_OF[L]; }
       }
-      file = MODELS[mi2].file;
-      await getModel(mi2);
+      file = MODELS[mi2].file; await getModel(mi2);
     } else await getModel(mi);
     status("Transcribing…");
-    worker.postMessage({ type: "file", file, x, langs: codes(file, L) }, [x.buffer]);
-  } catch (err) { busy(false); status("Could not decode the file: " + esc(err.message)); }
+    worker.postMessage({ type:"file", file, x, langs:codes(file,L), cancelBuffer:cancelBuffer.buffer }, [x.buffer]);
+  } catch (err) {
+    try { await tmp?.close(); } catch {}
+    status("Could not decode " + esc(f.name) + ": " + esc(err.message));
+    await finishCurrentFile({canceled:true,lang:langs(),rtf:0,decodeError:true});
+  }
 }
-$("file").onchange = () => $("file").files[0] && transcribeFile($("file").files[0]);
+function srtTime(seconds) {
+  const ms = Math.max(0, Math.round(seconds * 1000));
+  const hh = String(Math.floor(ms / 3600000)).padStart(2,"0");
+  const mm = String(Math.floor(ms % 3600000 / 60000)).padStart(2,"0");
+  const ss = String(Math.floor(ms % 60000 / 1000)).padStart(2,"0");
+  return hh + ":" + mm + ":" + ss + "," + String(ms % 1000).padStart(3,"0");
+}
+function makeSrt() {
+  return fileCues.filter(ws => ws.length).map((ws,i) => {
+    const start = Math.min(...ws.map(w => w.start));
+    const end = Math.max(...ws.map(w => w.end));
+    const line = ws.map((w,j) => (j && !w.join ? " " : "") + w.text).join("").trim();
+    return (i+1) + "\\n" + srtTime(start) + " --> " + srtTime(Math.max(end,start+0.15)) + "\\n" + line;
+  }).join("\\n\\n") + "\\n";
+}
+async function saveGeneratedOutput(file, text, ext, mime) {
+  if (!text.trim()) return;
+  const safe = file.name.replace(/\\.[^.]*$/, "").replace(/[\\/:*?"<>|]/g,"_").slice(0,100) || "transcript";
+  const name = safe + (ext === "srt" ? ".srt" : ".txt");
+  if (window.AndroidIme?.saveOutput) {
+    const ok = AndroidIme.saveOutput(name, mime, text);
+    if (ok === false) throw new Error("Android could not save " + name);
+    return;
+  }
+  const blob = new Blob([text],{type:mime+";charset=utf-8"});
+  const url = URL.createObjectURL(blob), a = document.createElement("a");
+  a.href=url; a.download=name; a.click(); setTimeout(()=>URL.revokeObjectURL(url),5000);
+}
+async function finishCurrentFile(meta) {
+  if (!currentFile) return;
+  const f = currentFile, format = $("format").value;
+  const text = outputText();
+  const output = format === "srt" ? makeSrt() : text;
+  if (output.trim()) {
+    await saveGeneratedOutput(f, output, format, format === "srt" ? "application/x-subrip" : "text/plain");
+  }
+  const label = meta.decodeError ? "Decode failed" : meta.canceled ? "Stopped; partial output saved" : "Saved";
+  updateQueue(label + ": " + f.name);
+  if (meta.decodeError) status("Could not decode " + esc(f.name));
+  else if (meta.canceled) status("Stopped " + esc(f.name) + "; partial output saved.");
+  else status(`Saved ${esc(f.name)}. ${(1 / Math.max(meta.rtf,0.0001)).toFixed(1)}× real-time speed.`);
+  currentFile = null; cancelBuffer = null;
+  if (stopQueue || meta.canceled || meta.decodeError) stopQueue = true;
+  await new Promise(resolve => setTimeout(resolve,80));
+  processNextFile();
+}
+$("stop-file").onclick = () => {
+  stopQueue = true;
+  if (cancelBuffer) Atomics.store(cancelBuffer,0,1);
+  $("stop-file").disabled = true;
+  status("Stopping after the current recognition step…");
+};
+$("speed").addEventListener("change", () => { $("player").playbackRate = Number($("speed").value) || 1; });
+
+$("file").onchange = () => { const files = [...($("file").files || [])]; if (files.length) startFileQueue(files); $("file").value = ""; };
 document.addEventListener("dragover", ev => ev.preventDefault());
-document.addEventListener("drop", ev => { ev.preventDefault(); ev.dataTransfer.files[0] && transcribeFile(ev.dataTransfer.files[0]); });
+document.addEventListener("drop", ev => { ev.preventDefault(); const files = [...(ev.dataTransfer.files || [])]; if (files.length) startFileQueue(files); });
 $("clear").onclick = clearText;
 $("insert").hidden = new URLSearchParams(location.search).get("ime") !== "1" || !window.AndroidIme;
 $("insert").onclick = () => {
@@ -868,6 +960,7 @@ $("out").addEventListener("click", ev => {
     pl.addEventListener("loadedmetadata", () => { pl.currentTime = t; pl.play(); }, { once: true });
   } else { pl.currentTime = t; pl.play(); }
 });
+$("player").playbackRate = 1;
 $("player").addEventListener("timeupdate", () => {
   const pl = $("player"), t = pl.currentTime; let cur = null;
   document.querySelectorAll(".w.click").forEach(w => { w.classList.remove("now"); if (w.dataset.p === pl.dataset.p && +w.dataset.t <= t) cur = w; });
