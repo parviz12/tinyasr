@@ -24,6 +24,8 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.zip.GZIPInputStream;
 
 /** Records 16 kHz mono audio and feeds the native Rust streaming recognizer. */
@@ -35,8 +37,11 @@ public class TinyASRRecordingService extends Service {
     private volatile boolean recording;
     private AudioRecord audioRecord;
     private Thread worker;
-    private final StringBuilder transcript = new StringBuilder();
-    private final StringBuilder partialTranscript = new StringBuilder();
+    // Mirrors web/index.html's paras/openW/tail reducer and wordsText()/transcriptText().
+    // One canonical text snapshot is sent to the in-app/external output path.
+    private final ArrayList<JSONObject> committedWords = new ArrayList<>();
+    private final ArrayList<JSONObject> openWords = new ArrayList<>();
+    private final ArrayList<JSONObject> tailWords = new ArrayList<>();
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && ACTION_TOGGLE.equals(intent.getAction()) && recording) {
@@ -94,8 +99,9 @@ public class TinyASRRecordingService extends Service {
                 throw new IllegalStateException("میکروفن قابل راه‌اندازی نیست.");
             if (!recording) return;
             audioRecord.startRecording();
-            transcript.setLength(0);
-            partialTranscript.setLength(0);
+            committedWords.clear();
+            openWords.clear();
+            tailWords.clear();
             TinyASRAccessibilityService.beginLiveDictation();
             TinyASRAccessibilityService.setBubbleStatus("●", android.graphics.Color.rgb(190, 45, 45));
             short[] shorts = new short[1024];
@@ -118,9 +124,7 @@ public class TinyASRRecordingService extends Service {
             }
             try { consume(TinyASRNative.finish()); } catch (Throwable ignored) {}
             try { TinyASRNative.release(); } catch (Throwable ignored) {}
-            String result = transcript.toString();
-            if (partialTranscript.length() > 0) result += partialTranscript.toString();
-            TinyASRAccessibilityService.endLiveDictation(result.trim());
+            TinyASRAccessibilityService.endLiveDictation(transcriptText());
             TinyASRAccessibilityService.setBubbleStatus(failed ? "!" : "T",
                     failed ? android.graphics.Color.rgb(190, 70, 30) : android.graphics.Color.rgb(38, 91, 170));
             stopForeground(STOP_FOREGROUND_REMOVE);
@@ -136,36 +140,64 @@ public class TinyASRRecordingService extends Service {
                 JSONObject event = events.getJSONObject(i);
                 String type = event.optString("type");
                 if ("commit".equals(type)) {
-                    appendWords(event.optJSONArray("words"), false);
-                    partialTranscript.setLength(0);
+                    appendEventWords(committedWords, event.optJSONArray("words"));
+                    openWords.clear();
+                    tailWords.clear();
                 } else if ("replace".equals(type)) {
-                    appendWords(event.optJSONArray("words"), true);
-                    partialTranscript.setLength(0);
+                    // Same semantics as the web UI: replace the current paragraph,
+                    // not append a guessed suffix and not retain the old partial.
+                    committedWords.clear();
+                    appendEventWords(committedWords, event.optJSONArray("words"));
+                    openWords.clear();
+                    tailWords.clear();
                 } else if ("partial".equals(type)) {
-                    partialTranscript.setLength(0);
-                    appendTo(partialTranscript, event.optJSONArray("open"));
-                    appendTo(partialTranscript, event.optJSONArray("tail"));
+                    openWords.clear();
+                    tailWords.clear();
+                    appendEventWords(openWords, event.optJSONArray("open"));
+                    appendEventWords(tailWords, event.optJSONArray("tail"));
                 }
             }
-            String live = transcript.toString() + partialTranscript.toString();
-            TinyASRAccessibilityService.updateLiveDictation(live.trim());
-        } catch (Exception e) { Log.w(TAG, "Bad native event JSON", e); }
+            TinyASRAccessibilityService.updateLiveDictation(transcriptText());
+        } catch (Exception e) {
+            Log.w(TAG, "Bad native event JSON", e);
+        }
     }
 
-    private void appendWords(JSONArray words, boolean replace) throws Exception {
-        if (replace) transcript.setLength(0);
-        appendTo(transcript, words);
-    }
-
-    private void appendTo(StringBuilder target, JSONArray words) throws Exception {
+    private void appendEventWords(List<JSONObject> target, JSONArray words) throws Exception {
         if (words == null) return;
         for (int i = 0; i < words.length(); i++) {
             JSONObject word = words.getJSONObject(i);
-            String value = word.optString("text", "");
-            if (value.isEmpty()) continue;
-            if (target.length() > 0 && !word.optBoolean("join", false)) target.append(' ');
-            target.append(value);
+            if (!word.optString("text", "").isEmpty()) target.add(word);
         }
+    }
+
+    // Equivalent to web/index.html wordsText(ws).
+    private String wordsText(List<JSONObject> words) {
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < words.size(); i++) {
+            JSONObject word = words.get(i);
+            if (i > 0 && !word.optBoolean("join", false)) out.append(' ');
+            out.append(word.optString("text", ""));
+        }
+        return out.toString();
+    }
+
+    // Equivalent to web/index.html transcriptText() for a single recording paragraph.
+    private String transcriptText() {
+        String committed = wordsText(committedWords);
+        ArrayList<JSONObject> live = new ArrayList<>(openWords.size() + tailWords.size());
+        live.addAll(openWords);
+        live.addAll(tailWords);
+        String current = wordsText(live);
+        if (!current.isEmpty()) {
+            if (!committed.isEmpty()) {
+                if (!live.isEmpty() && !live.get(0).optBoolean("join", false)) committed += " ";
+                committed += current;
+            } else {
+                committed = current;
+            }
+        }
+        return committed.trim();
     }
 
     private byte[] readModelAsset(String rawName) throws Exception {
