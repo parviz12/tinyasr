@@ -883,7 +883,7 @@ function makeSrt() {
     const end = Math.max(...ws.map(w => w.end));
     const line = ws.map((w,j) => (j && !w.join ? " " : "") + w.text).join("").trim();
     return (i+1) + "\n" + srtTime(start) + " --> " + srtTime(Math.max(end,start+0.15)) + "\n" + line;
-  }).join("\\n\\n") + "\n";
+  }).join("\n\n") + "\n";
 }
 async function saveGeneratedOutput(file, text, ext, mime) {
   if (!text.trim()) return;
