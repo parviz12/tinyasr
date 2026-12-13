@@ -3,6 +3,10 @@ package app.tinyasr;
 import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
+import android.content.ContentValues;
+import android.os.Build;
+import android.provider.MediaStore;
+import android.util.Base64;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
@@ -101,6 +105,7 @@ public class MainActivity extends Activity {
                 if (fileCallback != null) fileCallback.onReceiveValue(null);
                 fileCallback = callback;
                 Intent intent = params.createIntent();
+                intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
                 try { startActivityForResult(intent, REQ_FILE); }
                 catch (Exception e) { fileCallback = null; callback.onReceiveValue(null); return false; }
                 return true;
@@ -154,6 +159,22 @@ public class MainActivity extends Activity {
             String code = language.trim().toLowerCase();
             if (code.equals("fa") || code.equals("en") || code.equals("de") || code.equals("fr"))
                 getSharedPreferences("tinyasr", MODE_PRIVATE).edit().putString("language", code).apply();
+        }
+        @JavascriptInterface public boolean saveOutput(String name, String mime, String content) {
+            try {
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.Downloads.DISPLAY_NAME, name == null ? "transcript.txt" : name);
+                values.put(MediaStore.Downloads.MIME_TYPE, mime == null ? "text/plain" : mime);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) values.put(MediaStore.Downloads.RELATIVE_PATH, "Download/TinyASR");
+                Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                if (uri == null) return false;
+                try (java.io.OutputStream out = getContentResolver().openOutputStream(uri)) {
+                    if (out == null) return false;
+                    out.write((content == null ? "" : content).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    out.flush();
+                }
+                return true;
+            } catch (Exception e) { return false; }
         }
         @JavascriptInterface public void commitText(String text) {
             runOnUiThread(() -> {
