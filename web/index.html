@@ -30,6 +30,10 @@ button, select, label.file { max-width: 100%; font: inherit; color: var(--text);
 button, label.file { cursor: pointer; }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 button.on { background: var(--live); border-color: var(--live); color: #fff; }
+.lang-switch { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+.lang-switch button { min-width:64px; padding:7px 10px; }
+.lang-switch button.active { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+.lang-switch button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 button:disabled, select:disabled { opacity: .5; cursor: default; }
 label.file input { display: none; }
 #status { color: var(--muted); font-size: 13px; min-height: 20px; margin: 8px 0; }
@@ -54,8 +58,15 @@ progress { width: 160px; height: 8px; vertical-align: middle; }
     <a href="https://github.com/dkaraush/tinyasr">tinyasr</a></div>
   <div class="bar">
     <button id="mic" class="primary" disabled>● Record</button>
-    <select id="model" disabled></select>
-    <select id="lang" disabled></select>
+    <div class="lang-switch" id="lang-switch" aria-label="Recognition language">
+      <button type="button" data-lang="fa" disabled>فارسی</button>
+      <button type="button" data-lang="de" disabled>Deutsch</button>
+      <button type="button" data-lang="en" disabled>English</button>
+      <button type="button" data-lang="fr" disabled>Français</button>
+      <button type="button" data-lang="auto" disabled>Auto</button>
+    </div>
+    <select id="model" disabled hidden></select>
+    <select id="lang" disabled hidden></select>
     <label class="file" id="filebtn">Transcribe a file…<input type="file" id="file" accept="audio/*,video/*" disabled></label>
     <button id="packs" type="button">Download both language packs (~63 MB)</button>
     <button id="copy" disabled>Copy text</button>
@@ -296,6 +307,7 @@ const NAMES = { en: "English", ru: "Русский", uk: "Українська",
 // picked; Cantonese, yue, has no model yet), Turkish and Azerbaijani (-> tr-az.tzf), Hindi, Marathi, and Urdu (-> hi-mr-ur.tzf); Arabic is not here yet, so its model is chosen from the model list
 
 const MODEL_OF = { en: 0, fa: 0, fr: 1, de: 1 };
+const DEFAULT_LANG_BY_MODEL = { 0: "fa", 1: "de" };
 // tinylid runs once the speech heard so far (pauses not counted) is this long; its top language counts when this sure.
 // Later checks hear more and can still correct an earlier verdict (a short window is often unsure or wrong).
 const LID_AT = [[1, 0.85], [2, 0.75], [5, 0.6], [10, 0.6], [20, 0.6]];
@@ -340,7 +352,7 @@ function lastLang() {
   const ui = (navigator.language || "en").slice(0, 2);
   return l in MODEL_OF ? l : ui in MODEL_OF ? ui : "en";
 }
-function saveLang(l) { try { localStorage.setItem("tinyasr.lang", l); } catch {} if (window.AndroidIme) AndroidIme.setLanguage(l); }
+function saveLang(l) { try { localStorage.setItem("tinyasr.lang", l); } catch {} if (window.AndroidIme) AndroidIme.setLanguage(l); updateLanguageButtons(); }
 
 let worker, recording = null, recAudio = [], fileMode = false, ready = false;
 let paras = [[]], frozen = [], openW = [], tail = [];  // frozen words, per recording (paragraph)
@@ -353,7 +365,30 @@ function fillLangs() {
   $("lang").innerHTML = M.langs.map(l => `<option value="${l}">${esc(langName(l))}</option>`).join("");
   const ui = (navigator.language || "en").slice(0, 2);
   const v = variantOf(M, ui);
-  $("lang").value = M.langs.includes(keep) ? keep : M.langs.includes(v) ? v : M.langs[0];
+  $("lang").value = M.langs.includes(keep) ? keep : DEFAULT_LANG_BY_MODEL[+$("model").value] || (M.langs.includes(v) ? v : M.langs[0]);
+  updateLanguageButtons();
+}
+function updateLanguageButtons() {
+  const active = auto() ? lastLang() : $("lang").value;
+  document.querySelectorAll("#lang-switch button").forEach(b => {
+    const selected = b.dataset.lang === (auto() ? "auto" : active);
+    b.classList.toggle("active", selected);
+    b.setAttribute("aria-pressed", selected ? "true" : "false");
+  });
+}
+function chooseLanguage(l) {
+  if (l === "auto") {
+    $("model").value = "auto";
+    fillLangs();
+    return;
+  }
+  const mi = MODEL_OF[l];
+  if (mi === undefined) return;
+  $("model").value = String(mi);
+  fillLangs();
+  $("lang").value = l;
+  saveLang(l);
+  updateLanguageButtons();
 }
 // a variant picked by hand ("uz-Cyrl") is the one auto-detect uses for its language too
 $("lang").addEventListener("change", () => {
@@ -489,6 +524,8 @@ function onWorker(ev) {
   const m = ev.data;
   if (m.type === "ready") {
     ready = true; ["mic", "model", "lang", "clear", "file"].forEach(id => $(id).disabled = false);
+      document.querySelectorAll("#lang-switch button").forEach(b => b.disabled = false);
+      updateLanguageButtons();
     status(`Ready${m.threads > 1 ? ` (${m.threads} threads)` : ""}. The speech model downloads when you first use it (about 31 MB).`);
   } else if (m.type === "loaded") {
     loaded[m.file] = true; $("dl").hidden = true; loading[m.file].done();
@@ -595,7 +632,10 @@ function showLid(r, sec, minP) {
 
 
 $("model").onchange = fillLangs;
-$("lang").addEventListener("change", () => { if (window.AndroidIme) AndroidIme.setLanguage($("lang").value || "fa"); });
+$("lang").addEventListener("change", () => { if (window.AndroidIme) AndroidIme.setLanguage($("lang").value || "fa"); updateLanguageButtons(); });
+document.querySelectorAll("#lang-switch button").forEach(b => {
+  b.addEventListener("click", () => { if (ready && !recording) chooseLanguage(b.dataset.lang); });
+});
 $("mic").onclick = async () => {
   if (recording) { stopMic(); return; }
   fileMode = false; $("player").style.display = "none"; $("save").hidden = true;
