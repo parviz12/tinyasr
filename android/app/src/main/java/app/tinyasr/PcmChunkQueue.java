@@ -22,6 +22,7 @@ final class PcmChunkQueue {
     private final ArrayBlockingQueue<Block> free;
     private final Block end = new Block(0);
     private final Sink sink;
+    private final int blockSamples;
     private final AtomicReference<Throwable> failure = new AtomicReference<>();
     private Thread consumer;
     private volatile boolean closed;
@@ -30,6 +31,7 @@ final class PcmChunkQueue {
         if (capacity < 2 || blockSamples <= 0 || sink == null)
             throw new IllegalArgumentException("Invalid PCM queue configuration");
         this.sink = sink;
+        this.blockSamples = blockSamples;
         ready = new ArrayBlockingQueue<>(capacity);
         free = new ArrayBlockingQueue<>(capacity);
         for (int i = 0; i < capacity; i++) free.add(new Block(blockSamples));
@@ -45,7 +47,7 @@ final class PcmChunkQueue {
     void submit(float[] samples, int count) throws Exception {
         if (closed) throw new IllegalStateException("PCM queue is closed");
         if (count <= 0) return;
-        if (count > free.peek().samples.length)
+        if (count > blockSamples)
             throw new IllegalArgumentException("PCM block exceeds queue block size");
         checkFailure();
         Block block = free.take();
@@ -88,7 +90,12 @@ final class PcmChunkQueue {
             // Keep draining until producer sends END; this prevents a producer
             // blocked on a full queue from deadlocking during error cleanup.
             try {
-                for (;;) if (ready.take() == end) break;
+                for (;;) {
+                    Block pending = ready.take();
+                    if (pending == end) break;
+                    pending.count = 0;
+                    free.offer(pending);
+                }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
