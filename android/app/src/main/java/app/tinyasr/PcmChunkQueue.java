@@ -1,0 +1,108 @@
+package app.tinyasr;
+
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.atomic.AtomicReference;
+
+/**
+ * Fixed-capacity producer/consumer queue for decoded PCM.
+ * The decoder submits into preallocated blocks; one consumer owns ASR/JNI calls.
+ */
+final class PcmChunkQueue {
+    interface Sink {
+        void accept(float[] samples, int count) throws Exception;
+    }
+
+    private static final class Block {
+        final float[] samples;
+        int count;
+        Block(int size) { samples = new float[size]; }
+    }
+
+    private final ArrayBlockingQueue<Block> ready;
+    private final ArrayBlockingQueue<Block> free;
+    private final Block end = new Block(0);
+    private final Sink sink;
+    private final AtomicReference<Throwable> failure = new AtomicReference<>();
+    private Thread consumer;
+    private volatile boolean closed;
+
+    PcmChunkQueue(int capacity, int blockSamples, Sink sink) {
+        if (capacity < 2 || blockSamples <= 0 || sink == null)
+            throw new IllegalArgumentException("Invalid PCM queue configuration");
+        this.sink = sink;
+        ready = new ArrayBlockingQueue<>(capacity);
+        free = new ArrayBlockingQueue<>(capacity);
+        for (int i = 0; i < capacity; i++) free.add(new Block(blockSamples));
+    }
+
+    void start() {
+        if (consumer != null) throw new IllegalStateException("PCM consumer already started");
+        consumer = new Thread(this::consume, "TinyASR-PcmConsumer");
+        consumer.setDaemon(true);
+        consumer.start();
+    }
+
+    void submit(float[] samples, int count) throws Exception {
+        if (closed) throw new IllegalStateException("PCM queue is closed");
+        if (count <= 0) return;
+        if (count > free.peek().samples.length)
+            throw new IllegalArgumentException("PCM block exceeds queue block size");
+        checkFailure();
+        Block block = free.take();
+        System.arraycopy(samples, 0, block.samples, 0, count);
+        block.count = count;
+        try {
+            ready.put(block);
+        } catch (InterruptedException e) {
+            free.offer(block);
+            Thread.currentThread().interrupt();
+            throw e;
+        }
+        checkFailure();
+    }
+
+    void closeAndJoin() throws Exception {
+        if (closed) {
+            joinConsumer();
+            checkFailure();
+            return;
+        }
+        closed = true;
+        if (consumer == null) return;
+        ready.put(end);
+        joinConsumer();
+        checkFailure();
+    }
+
+    private void consume() {
+        try {
+            for (;;) {
+                Block block = ready.take();
+                if (block == end) break;
+                sink.accept(block.samples, block.count);
+                block.count = 0;
+                free.put(block);
+            }
+        } catch (Throwable t) {
+            failure.compareAndSet(null, t);
+            // Keep draining until producer sends END; this prevents a producer
+            // blocked on a full queue from deadlocking during error cleanup.
+            try {
+                for (;;) if (ready.take() == end) break;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    private void joinConsumer() throws InterruptedException {
+        if (consumer != null) consumer.join();
+    }
+
+    private void checkFailure() throws Exception {
+        Throwable t = failure.get();
+        if (t == null) return;
+        if (t instanceof Exception) throw (Exception) t;
+        throw new RuntimeException(t);
+    }
+}
