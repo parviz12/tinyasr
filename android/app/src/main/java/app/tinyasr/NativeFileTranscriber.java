@@ -128,6 +128,7 @@ final class NativeFileTranscriber {
                 } else if (outIndex >= 0) {
                     ByteBuffer out = codec.getOutputBuffer(outIndex);
                     if (out != null && info.size > 0) {
+                        out.order(ByteOrder.LITTLE_ENDIAN);
                         out.position(info.offset);
                         out.limit(info.offset + info.size);
                         int bytesPerSample = pcmEncoding == 4 ? 4 : 2; // PCM_FLOAT or PCM_16BIT
