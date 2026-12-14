@@ -187,7 +187,12 @@ public class MainActivity extends Activity {
     }
 
     private void evalJs(String script) {
-        runOnUiThread(() -> { if (webView != null) webView.evaluateJavascript(script, null); });
+        runOnUiThread(() -> {
+            WebView target = webView;
+            if (target != null && !isFinishing() && (Build.VERSION.SDK_INT < 17 || !isDestroyed())) {
+                try { target.evaluateJavascript(script, null); } catch (Exception ignored) {}
+            }
+        });
     }
 
     @Override public void onBackPressed() {
@@ -199,7 +204,13 @@ public class MainActivity extends Activity {
         NativeFileTranscriber current = activeNativeTranscriber;
         if (current != null) current.cancel();
         nativeExecutor.shutdownNow();
-        if (webView != null) webView.destroy();
+        WebView oldWebView = webView;
+        webView = null;
+        if (oldWebView != null) {
+            try { oldWebView.stopLoading(); } catch (Exception ignored) {}
+            try { oldWebView.removeJavascriptInterface("AndroidIme"); } catch (Exception ignored) {}
+            try { oldWebView.destroy(); } catch (Exception ignored) {}
+        }
         if (server != null) server.stop();
         super.onDestroy();
     }
@@ -219,7 +230,9 @@ public class MainActivity extends Activity {
         }
         @JavascriptInterface public void transcribeNative(String uriText, String language) {
             if (uriText == null || uriText.isEmpty()) return;
-            nativeExecutor.execute(() -> {
+            try {
+                nativeExecutor.execute(() -> {
+                if (isFinishing() || (Build.VERSION.SDK_INT >= 17 && isDestroyed())) return;
                 NativeFileTranscriber transcriber = new NativeFileTranscriber(MainActivity.this, new NativeFileTranscriber.Listener() {
                     @Override public void onEvent(String json) {
                         evalJs("window.onNativeAsrMessage && window.onNativeAsrMessage('events'," + JSONObject.quote(json == null ? "[]" : json) + ")");
@@ -237,7 +250,10 @@ public class MainActivity extends Activity {
                 activeNativeTranscriber = transcriber;
                 try { transcriber.transcribe(Uri.parse(uriText), language); }
                 finally { if (activeNativeTranscriber == transcriber) activeNativeTranscriber = null; }
-            });
+                });
+            } catch (java.util.concurrent.RejectedExecutionException ignored) {
+                evalJs("window.onNativeAsrMessage && window.onNativeAsrMessage('error','Application is closing')");
+            }
         }
         @JavascriptInterface public void stopNativeTranscription() {
             NativeFileTranscriber current = activeNativeTranscriber;
