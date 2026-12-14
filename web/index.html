@@ -557,6 +557,7 @@ function onWorker(ev) {
     loaded[m.file] = true; $("dl").hidden = true;
     const pending = loading[m.file]; delete loading[m.file]; if (pending) pending.done();
   } else if (m.type === "error") {
+    Object.keys(loading).forEach(k => { const pending = loading[k]; delete loading[k]; if (pending?.fail) pending.fail(new Error(m.text)); });
     status("Error: " + esc(m.text));
     if (fileMode && currentFile) finishCurrentFile({canceled:true,decodeError:true,lang:langs(),rtf:0}).catch(err => status("Save failed: " + esc(err.message)));
   } else if (m.type === "events") {
