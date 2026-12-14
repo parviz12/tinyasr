@@ -1012,6 +1012,7 @@ async function cleanupFileAudio() {
   filePendingChunks = []; filePendingSamples = 0; fileStreamStarted = false; fileStreamStarting = false;
   fileWorkerPending = 0; fileAudioBacklog = [];
   pl.controls = fileOriginalControls;
+  pl.playbackRate = Number($("speed").value) || 1;
   $("speed").disabled = false;
 }
 function srtTime(seconds) {
