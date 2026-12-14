@@ -24,6 +24,19 @@ public class PcmChunkQueueTest {
     }
 
     @Test
+    public void oversizedBlockIsRejectedWithoutBreakingShutdown() throws Exception {
+        PcmChunkQueue queue = new PcmChunkQueue(2, 2, (samples, count) -> {});
+        queue.start();
+        try {
+            queue.submit(new float[]{1, 2, 3}, 3);
+            fail("Expected oversized block rejection");
+        } catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage().contains("exceeds"));
+        }
+        queue.closeAndJoin();
+    }
+
+    @Test
     public void sinkFailureIsReportedAndShutdownCompletes() throws Exception {
         PcmChunkQueue queue = new PcmChunkQueue(2, 4,
                 (samples, count) -> { throw new IllegalStateException("sink failed"); });
