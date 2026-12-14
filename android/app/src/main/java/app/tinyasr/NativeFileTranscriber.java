@@ -58,6 +58,7 @@ final class NativeFileTranscriber {
         MediaExtractor extractor = new MediaExtractor();
         MediaCodec codec = null;
         boolean sessionStarted = false;
+        PcmChunkQueue pcmQueue = null;
         try {
             String lang = normalizeLanguage(language);
             String model = ("de".equals(lang) || "fr".equals(lang)) ? "fr-de.tzf.gz" : "en-fa.tzf.gz";
@@ -65,6 +66,10 @@ final class NativeFileTranscriber {
             if (cancelled.get()) return;
             if (!TinyASRNative.startSession(lang)) throw new IllegalStateException("ساخت نشست تشخیص گفتار ناموفق بود.");
             sessionStarted = true;
+            // Decode and ASR now run on separate workers. The queue is bounded to
+            // four reusable PCM blocks, so decoder throughput cannot grow RAM usage.
+            pcmQueue = new PcmChunkQueue(4, PUSH_SAMPLES, this::pushChunk);
+            pcmQueue.start();
 
             extractor.setDataSource(context, uri, null);
             int track = findAudioTrack(extractor);
@@ -163,7 +168,7 @@ final class NativeFileTranscriber {
                         for (int r = 0; r < produced; r++) {
                             chunk[chunkSize++] = resampled[r];
                             if (chunkSize == chunk.length) {
-                                pushChunk(chunk, chunkSize);
+                                pcmQueue.submit(chunk, chunkSize);
                                 chunkSize = 0;
                             }
                         }
@@ -177,7 +182,9 @@ final class NativeFileTranscriber {
                 }
             }
 
-            if (!cancelled.get() && chunkSize > 0) pushChunk(chunk, chunkSize);
+            if (!cancelled.get() && chunkSize > 0) pcmQueue.submit(chunk, chunkSize);
+            pcmQueue.closeAndJoin();
+            pcmQueue = null;
             if (!cancelled.get()) {
                 String result = TinyASRNative.finish();
                 sessionStarted = false;
@@ -187,6 +194,9 @@ final class NativeFileTranscriber {
         } catch (Exception e) {
             listener.onError(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
         } finally {
+            if (pcmQueue != null) {
+                try { pcmQueue.closeAndJoin(); } catch (Exception ignored) {}
+            }
             if (sessionStarted) {
                 try { TinyASRNative.finish(); } catch (Exception ignored) {}
             }
