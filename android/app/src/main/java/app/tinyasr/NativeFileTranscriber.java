@@ -206,6 +206,23 @@ final class NativeFileTranscriber {
                 listener.onComplete(result == null ? "[]" : result);
             }
         } catch (Exception e) {
+            // Drain every PCM block already accepted by the bounded queue before
+            // finishing the session. Otherwise an error could discard queued audio
+            // and the final uncommitted words would never reach the UI for saving.
+            if (pcmQueue != null) {
+                try { pcmQueue.closeAndJoin(); } catch (Exception ignored) {}
+                pcmQueue = null;
+            }
+            if (sessionStarted) {
+                try {
+                    String partialFinal = TinyASRNative.finish();
+                    if (partialFinal != null && !partialFinal.isEmpty() && !"[]".equals(partialFinal))
+                        listener.onEvent(partialFinal);
+                } catch (Exception ignored) {
+                } finally {
+                    sessionStarted = false;
+                }
+            }
             listener.onError(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
         } finally {
             if (pcmQueue != null) {
