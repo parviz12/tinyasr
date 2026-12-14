@@ -26,6 +26,7 @@ final class PcmChunkQueue {
     private final AtomicReference<Throwable> failure = new AtomicReference<>();
     private Thread consumer;
     private volatile boolean closed;
+    private boolean endSent;
 
     PcmChunkQueue(int capacity, int blockSamples, Sink sink) {
         if (capacity < 2 || blockSamples <= 0 || sink == null)
@@ -63,16 +64,31 @@ final class PcmChunkQueue {
         checkFailure();
     }
 
-    void closeAndJoin() throws Exception {
-        if (closed) {
-            joinConsumer();
-            checkFailure();
-            return;
-        }
+    synchronized void closeAndJoin() throws Exception {
         closed = true;
         if (consumer == null) return;
-        ready.put(end);
-        joinConsumer();
+
+        // Once closed is published, always deliver the terminal marker and join
+        // the consumer even if the decoder thread is interrupted. Otherwise an
+        // interrupted ready.put(end) could leave the consumer waiting forever,
+        // while later cleanup sees closed=true and never retries the marker.
+        boolean interrupted = false;
+        while (!endSent) {
+            try {
+                ready.put(end);
+                endSent = true;
+            } catch (InterruptedException e) {
+                interrupted = true;
+            }
+        }
+        while (consumer.isAlive()) {
+            try {
+                consumer.join();
+            } catch (InterruptedException e) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) Thread.currentThread().interrupt();
         checkFailure();
     }
 
