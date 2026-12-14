@@ -1,7 +1,6 @@
 #include <jni.h>
 #include <mutex>
 #include <string>
-#include <vector>
 #include <cstring>
 #include "tinyasr.h"
 
@@ -16,11 +15,26 @@ Java_app_tinyasr_TinyASRNative_loadModels(JNIEnv* env, jclass, jbyteArray asr, j
     if (g_models) { tinyasr_free(g_models); g_models = nullptr; }
     if (!asr || !vad) return JNI_FALSE;
     const jsize an = env->GetArrayLength(asr), vn = env->GetArrayLength(vad);
-    std::vector<uint8_t> a((size_t)an), v((size_t)vn);
-    env->GetByteArrayRegion(asr, 0, an, reinterpret_cast<jbyte*>(a.data()));
-    env->GetByteArrayRegion(vad, 0, vn, reinterpret_cast<jbyte*>(v.data()));
+    if (an <= 0 || vn <= 0) return JNI_FALSE;
+
+    // Avoid an additional pair of full-size std::vector copies for large models.
+    // tinyasr_load copies model data into its own owned structures before returning.
+    jbyte* a = env->GetByteArrayElements(asr, nullptr);
+    if (!a) return JNI_FALSE;
+    jbyte* v = env->GetByteArrayElements(vad, nullptr);
+    if (!v) {
+        env->ReleaseByteArrayElements(asr, a, JNI_ABORT);
+        return JNI_FALSE;
+    }
+
     char err[512] = {};
-    g_models = tinyasr_load(a.data(), a.size(), v.data(), v.size(), err, sizeof(err));
+    g_models = tinyasr_load(reinterpret_cast<const uint8_t*>(a), static_cast<size_t>(an),
+                            reinterpret_cast<const uint8_t*>(v), static_cast<size_t>(vn),
+                            err, sizeof(err));
+
+    // Input arrays are read-only; JNI_ABORT prevents copying modified bytes back.
+    env->ReleaseByteArrayElements(vad, v, JNI_ABORT);
+    env->ReleaseByteArrayElements(asr, a, JNI_ABORT);
     return g_models ? JNI_TRUE : JNI_FALSE;
 }
 
