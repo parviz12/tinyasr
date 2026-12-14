@@ -413,7 +413,7 @@ async function boot() {
   for (const [i, M] of MODELS.entries()) $("model").insertAdjacentHTML("beforeend", `<option value="${i}">${esc(M.name)}</option>`);
   $("model").value = "auto";
   fillLangs();
-  lidBoot().catch(err => console.warn("tinylid:", err));
+  if (!lid) lidBoot().catch(err => console.warn("tinylid:", err));
   // threads when the page is cross-origin isolated (here by sw.js): up to 4 (the browser's cores)
   const threads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
   const get = f => fetch(f).then(r => { if (!r.ok) throw new Error(`${f}: ${r.status}`); return r.arrayBuffer(); });
@@ -537,6 +537,7 @@ function onWorker(ev) {
     ready = true; ["mic", "model", "lang", "clear", "file"].forEach(id => $(id).disabled = false);
       document.querySelectorAll("#lang-switch button").forEach(b => b.disabled = false);
       updateLanguageButtons();
+      busy(false);
     status(`Ready${m.threads > 1 ? ` (${m.threads} threads)` : ""}. The speech model downloads when you first use it (about 31 MB).`);
   } else if (m.type === "loaded") {
     loaded[m.file] = true; $("dl").hidden = true; loading[m.file].done();
@@ -916,11 +917,38 @@ async function finishCurrentFile(meta) {
   await new Promise(resolve => setTimeout(resolve,80));
   processNextFile();
 }
-$("stop-file").onclick = () => {
+$("stop-file").onclick = async () => {
+  // A file_next() call is synchronous inside the worker. If it takes a long time,
+  // the cooperative flag cannot be checked and the UI remains locked in busy state.
+  // Terminate that worker to make Stop immediate, preserve any transcript already
+  // committed, then reinitialize the engine before enabling the controls again.
   stopQueue = true;
-  if (cancelBuffer) Atomics.store(cancelBuffer,0,1);
   $("stop-file").disabled = true;
-  status("Stopping after the current recognition step…");
+  const stoppedFile = currentFile;
+  if (worker) { worker.terminate(); worker = null; }
+  currentFile = null;
+  cancelBuffer = null;
+  fileMode = false;
+  $("stop-file").hidden = true;
+  if (stoppedFile) {
+    try {
+      const format = $("format").value;
+      const output = format === "srt" ? makeSrt() : outputText();
+      if (output.trim()) await saveGeneratedOutput(stoppedFile, output, format, format === "srt" ? "application/x-subrip" : "text/plain");
+      updateQueue("Stopped; partial output saved: " + stoppedFile.name);
+    } catch (err) {
+      updateQueue("Stopped; partial output could not be saved: " + stoppedFile.name);
+      status("Stop requested, but saving the partial transcript failed: " + esc(err.message));
+    }
+  }
+  // The old worker owned the loaded WASM models. Clear their flags and boot a fresh worker.
+  Object.keys(loaded).forEach(k => delete loaded[k]);
+  Object.keys(loading).forEach(k => delete loading[k]);
+  ready = false;
+  busy(true);
+  status("Processing stopped. Restarting the recognition engine…");
+  try { await boot(); }
+  catch (err) { status("Engine restart failed: " + esc(err.message) + ". Close and reopen the app."); }
 };
 $("speed").addEventListener("change", () => { $("player").playbackRate = Number($("speed").value) || 1; });
 
