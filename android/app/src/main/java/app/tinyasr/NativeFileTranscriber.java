@@ -240,7 +240,9 @@ final class NativeFileTranscriber {
     }
 
     private void pushChunk(float[] samples, int count) {
-        if (cancelled.get() || count <= 0) return;
+        // The decoder stops producing new audio after cancellation, but chunks
+        // already accepted by PcmChunkQueue must still reach ASR before finish().
+        if (count <= 0) return;
         if (count > PUSH_SAMPLES) throw new IllegalArgumentException("PCM chunk exceeds reusable buffer");
         directPcm.clear();
         for (int i = 0; i < count; i++) directPcm.putFloat(samples[i]);
