@@ -1043,7 +1043,7 @@ async function saveGeneratedOutput(file, text, ext, mime) {
   const url = URL.createObjectURL(blob), a = document.createElement("a");
   a.href=url; a.download=name; a.click(); setTimeout(()=>URL.revokeObjectURL(url),5000);
 }
-async let nativeMode = false, nativeQueue = [], nativeIndex = 0, nativeStopRequested = false;
+let nativeMode = false, nativeQueue = [], nativeIndex = 0, nativeStopRequested = false;
 
 window.onNativeFilesSelected = files => {
   if (!Array.isArray(files) || !files.length) return;
@@ -1143,7 +1143,7 @@ $("filebtn").addEventListener("click", ev => {
   }
 }, true);
 
-function finishCurrentFile(meta, generation = queueGeneration) {
+async function finishCurrentFile(meta, generation = queueGeneration) {
   if (generation !== queueGeneration || !currentFile) return;
   await cleanupFileAudio();
   if (generation !== queueGeneration) return;
