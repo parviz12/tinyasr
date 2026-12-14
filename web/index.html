@@ -366,6 +366,7 @@ function saveLang(l) { try { localStorage.setItem("tinyasr.lang", l); } catch {}
 
 let worker, recording = null, recAudio = [], fileMode = false, ready = false;
 let fileQueue = [], queueIndex = -1, currentFile = null, fileCues = [], stopQueue = false, cancelBuffer = null;
+let queueGeneration = 0, activeDecodeContext = null, uiInitialized = false;
 let paras = [[]], frozen = [], openW = [], tail = [];  // frozen words, per recording (paragraph)
 const loaded = {}, loading = {};
 
@@ -409,13 +410,18 @@ $("lang").addEventListener("change", () => {
 
 async function boot() {
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-  $("model").insertAdjacentHTML("beforeend", `<option value="auto">Auto-detect language</option>`);
-  for (const [i, M] of MODELS.entries()) $("model").insertAdjacentHTML("beforeend", `<option value="${i}">${esc(M.name)}</option>`);
-  $("model").value = "auto";
-  fillLangs();
+  if (!uiInitialized) {
+    $("model").insertAdjacentHTML("beforeend", `<option value="auto">Auto-detect language</option>`);
+    for (const [i, M] of MODELS.entries()) $("model").insertAdjacentHTML("beforeend", `<option value="${i}">${esc(M.name)}</option>`);
+    $("model").value = "auto";
+    fillLangs();
+    uiInitialized = true;
+  }
   if (!lid) lidBoot().catch(err => console.warn("tinylid:", err));
   // threads when the page is cross-origin isolated (here by sw.js): up to 4 (the browser's cores)
-  const threads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
+  // Android WebView: keep the recognizer in one worker. Terminating it on Stop must not
+  // leave detached helper workers blocked forever in Atomics.wait().
+  const threads = window.AndroidIme ? 1 : (self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1);
   const get = f => fetch(f).then(r => { if (!r.ok) throw new Error(`${f}: ${r.status}`); return r.arrayBuffer(); });
   // the relaxed-SIMD build where the browser has it (the same results, faster), else the plain one
   const pick = name => get(name + "-relaxed.wasm").catch(() => null).then(b => b && WebAssembly.validate(b) ? b : get(name + ".wasm"));
@@ -805,10 +811,11 @@ $("save").onclick = () => {
 
 function startFileQueue(files) {
   if (!ready || recording) return;
+  queueGeneration++;
   fileQueue = files.slice(); queueIndex = -1; stopQueue = false;
   $("stop-file").disabled = false; $("stop-file").hidden = false;
   updateQueue("Queued " + fileQueue.length + " file(s).");
-  processNextFile();
+  processNextFile(queueGeneration);
 }
 function updateQueue(note = "") {
   const done = Math.max(0, queueIndex);
@@ -816,7 +823,8 @@ function updateQueue(note = "") {
     (i < queueIndex ? "✓ " : i === queueIndex ? "▶ " : "• ") + f.name
   )].filter(Boolean).join("\n");
 }
-async function processNextFile() {
+async function processNextFile(generation = queueGeneration) {
+  if (generation !== queueGeneration) return;
   if (stopQueue || queueIndex + 1 >= fileQueue.length) {
     $("stop-file").hidden = true; busy(false);
     status(stopQueue ? "Processing stopped. Completed files were saved." : "All files processed.");
@@ -837,12 +845,18 @@ async function processNextFile() {
     const mi = +$("model").value;
     status(`Decoding ${esc(f.name)}…`);
     const tmp = new AudioContext();
-    const dec = await tmp.decodeAudioData(await f.arrayBuffer());
+    activeDecodeContext = tmp;
+    const bytes = await f.arrayBuffer();
+    if (generation !== queueGeneration) return;
+    const dec = await tmp.decodeAudioData(bytes);
+    if (generation !== queueGeneration) return;
     const duration = dec.duration;
     const off = new OfflineAudioContext(1, Math.ceil(duration * 16000), 16000);
     const s = off.createBufferSource(); s.buffer = dec; s.connect(off.destination); s.start();
     const rendered = await off.startRendering();
+    if (generation !== queueGeneration) return;
     const x = rendered.getChannelData(0).slice();
+    if (activeDecodeContext === tmp) activeDecodeContext = null;
     await tmp.close();
     let L = auto() ? null : langs(), file = MODELS[mi]?.file;
     if (auto()) {
@@ -852,6 +866,7 @@ async function processNextFile() {
       for (const [sec, minP] of [[Math.min(30, sp), 0.6], ...[...LID_AT].reverse()]) {
         if (sec < 0.5) continue;
         r = await verdict(x, sec, minP);
+        if (generation !== queueGeneration) return;
         first = first || r;
         if (r?.sure) break;
       }
@@ -864,11 +879,18 @@ async function processNextFile() {
       }
       file = MODELS[mi2].file; await getModel(mi2);
     } else await getModel(mi);
+    if (generation !== queueGeneration) return;
     status("Transcribing…");
     worker.postMessage({ type:"file", file, x, langs:codes(file,L), cancelBuffer:cancelBuffer.buffer }, [x.buffer]);
   } catch (err) {
+    if (generation !== queueGeneration) return;
     status("Could not decode " + esc(f.name) + ": " + esc(err.message));
-    await finishCurrentFile({canceled:true,lang:langs(),rtf:0,decodeError:true});
+    await finishCurrentFile({canceled:true,lang:langs(),rtf:0,decodeError:true}, generation);
+  } finally {
+    if (activeDecodeContext && generation !== queueGeneration) {
+      try { await activeDecodeContext.close(); } catch {}
+      activeDecodeContext = null;
+    }
   }
 }
 function srtTime(seconds) {
@@ -899,14 +921,15 @@ async function saveGeneratedOutput(file, text, ext, mime) {
   const url = URL.createObjectURL(blob), a = document.createElement("a");
   a.href=url; a.download=name; a.click(); setTimeout(()=>URL.revokeObjectURL(url),5000);
 }
-async function finishCurrentFile(meta) {
-  if (!currentFile) return;
+async function finishCurrentFile(meta, generation = queueGeneration) {
+  if (generation !== queueGeneration || !currentFile) return;
   const f = currentFile, format = $("format").value;
   const text = outputText();
   const output = format === "srt" ? makeSrt() : text;
   if (output.trim()) {
     await saveGeneratedOutput(f, output, format, format === "srt" ? "application/x-subrip" : "text/plain");
   }
+  if (generation !== queueGeneration) return;
   const label = meta.decodeError ? "Decode failed" : meta.canceled ? "Stopped; partial output saved" : "Saved";
   updateQueue(label + ": " + f.name);
   if (meta.decodeError) status("Could not decode " + esc(f.name));
@@ -915,16 +938,21 @@ async function finishCurrentFile(meta) {
   currentFile = null; cancelBuffer = null;
   if (meta.canceled) stopQueue = true;
   await new Promise(resolve => setTimeout(resolve,80));
-  processNextFile();
+  processNextFile(generation);
 }
 $("stop-file").onclick = async () => {
-  // A file_next() call is synchronous inside the worker. If it takes a long time,
-  // the cooperative flag cannot be checked and the UI remains locked in busy state.
-  // Terminate that worker to make Stop immediate, preserve any transcript already
-  // committed, then reinitialize the engine before enabling the controls again.
+  // Invalidate every continuation belonging to the old queue before touching resources.
+  // This prevents a pending decodeAudioData/getModel promise from starting work after Stop.
+  queueGeneration++;
   stopQueue = true;
   $("stop-file").disabled = true;
   const stoppedFile = currentFile;
+  const pl = $("player");
+  try { pl.pause(); } catch {}
+  if (activeDecodeContext) {
+    try { await activeDecodeContext.close(); } catch {}
+    activeDecodeContext = null;
+  }
   if (worker) { worker.terminate(); worker = null; }
   currentFile = null;
   cancelBuffer = null;
@@ -941,14 +969,14 @@ $("stop-file").onclick = async () => {
       status("Stop requested, but saving the partial transcript failed: " + esc(err.message));
     }
   }
-  // The old worker owned the loaded WASM models. Clear their flags and boot a fresh worker.
+  // The Android build uses one worker only, so no detached WASM helper workers survive.
   Object.keys(loaded).forEach(k => delete loaded[k]);
   Object.keys(loading).forEach(k => delete loading[k]);
   ready = false;
   busy(true);
   status("Processing stopped. Restarting the recognition engine…");
   try { await boot(); }
-  catch (err) { status("Engine restart failed: " + esc(err.message) + ". Close and reopen the app."); }
+  catch (err) { busy(false); status("Engine restart failed: " + esc(err.message) + ". Close and reopen the app."); }
 };
 $("speed").addEventListener("change", () => { $("player").playbackRate = Number($("speed").value) || 1; });
 
