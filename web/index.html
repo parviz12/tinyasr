@@ -1038,7 +1038,7 @@ async function finishCurrentFile(meta, generation = queueGeneration) {
 }
 $("stop-file").onclick = async () => {
   // Invalidate every continuation belonging to the old queue before touching resources.
-  // This prevents a pending decodeAudioData/getModel promise from starting work after Stop.
+  // This prevents a pending model-load or language-detection promise from starting work after Stop.
   queueGeneration++;
   stopQueue = true;
   $("stop-file").disabled = true;
