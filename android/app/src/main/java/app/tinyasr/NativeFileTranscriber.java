@@ -38,8 +38,9 @@ final class NativeFileTranscriber {
     private final Context context;
     private final Listener listener;
     private final AtomicBoolean cancelled = new AtomicBoolean(false);
-    private volatile MediaCodec activeCodec;
-    private volatile MediaExtractor activeExtractor;
+    // Reused for every PCM chunk; one transcriber owns this buffer on one worker thread.
+    private final ByteBuffer directPcm = ByteBuffer.allocateDirect(PUSH_SAMPLES * Float.BYTES)
+            .order(ByteOrder.nativeOrder());
 
     NativeFileTranscriber(Context context, Listener listener) {
         this.context = context.getApplicationContext();
@@ -47,12 +48,9 @@ final class NativeFileTranscriber {
     }
 
     void cancel() {
+        // Cancellation is cooperative. Only the decoder owner thread may stop/release
+        // MediaCodec; cross-thread stop() races with dequeue/get/release operations.
         cancelled.set(true);
-        // Interrupt a codec wait promptly; resources are also released in finally.
-        MediaCodec codec = activeCodec;
-        if (codec != null) {
-            try { codec.stop(); } catch (Exception ignored) {}
-        }
     }
 
     void transcribe(Uri uri, String language) {
@@ -76,8 +74,6 @@ final class NativeFileTranscriber {
             if (mime == null) throw new IllegalArgumentException("قالب صوتی فایل مشخص نیست.");
 
             codec = MediaCodec.createDecoderByType(mime);
-            activeCodec = codec;
-            activeExtractor = extractor;
             codec.configure(inputFormat, null, null, 0);
             codec.start();
 
@@ -187,20 +183,18 @@ final class NativeFileTranscriber {
                 try { codec.release(); } catch (Exception ignored) {}
             }
             try { extractor.release(); } catch (Exception ignored) {}
-            activeCodec = null;
-            activeExtractor = null;
         }
     }
 
     private void pushChunk(float[] samples, int count) {
         if (cancelled.get() || count <= 0) return;
-        ByteBuffer buffer = ByteBuffer.allocateDirect(count * 4).order(ByteOrder.nativeOrder());
-        for (int i = 0; i < count; i++) buffer.putFloat(samples[i]);
-        buffer.flip();
-        // JNI reads GetDirectBufferCapacity, so pass a sliced view whose capacity
-        // is exactly the number of populated samples, not the reusable buffer size.
-        ByteBuffer exact = buffer.slice().order(ByteOrder.nativeOrder());
-        String events = TinyASRNative.pushDirect(exact);
+        if (count > PUSH_SAMPLES) throw new IllegalArgumentException("PCM chunk exceeds reusable buffer");
+        directPcm.clear();
+        for (int i = 0; i < count; i++) directPcm.putFloat(samples[i]);
+        directPcm.flip();
+        // JNI receives the reusable direct buffer plus the valid sample count.
+        // No per-chunk native-buffer allocation or Java float[] copy is required.
+        String events = TinyASRNative.pushDirect(directPcm, count);
         if (events != null && !events.isEmpty() && !"[]".equals(events)) listener.onEvent(events);
     }
 
