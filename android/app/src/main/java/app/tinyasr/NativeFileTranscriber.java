@@ -185,10 +185,12 @@ final class NativeFileTranscriber {
             if (!cancelled.get() && chunkSize > 0) pcmQueue.submit(chunk, chunkSize);
             pcmQueue.closeAndJoin();
             pcmQueue = null;
-            if (!cancelled.get()) {
+            if (sessionStarted) {
+                // Finish on the ASR owner thread for both normal completion and
+                // cooperative cancellation, so the UI can persist the partial text.
                 String result = TinyASRNative.finish();
                 sessionStarted = false;
-                listener.onProgress(100);
+                if (!cancelled.get()) listener.onProgress(100);
                 listener.onComplete(result == null ? "[]" : result);
             }
         } catch (Exception e) {
