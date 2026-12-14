@@ -2,6 +2,8 @@ package app.tinyasr;
 
 import org.junit.Test;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -11,16 +13,34 @@ import static org.junit.Assert.*;
 public class PcmChunkQueueTest {
     @Test
     public void drainsEveryAcceptedBlockInOrder() throws Exception {
-        AtomicInteger sum = new AtomicInteger();
+        List<Integer> received = new ArrayList<>();
         PcmChunkQueue queue = new PcmChunkQueue(2, 4,
                 (samples, count) -> {
-                    for (int i = 0; i < count; i++) sum.addAndGet((int) samples[i]);
+                    for (int i = 0; i < count; i++) received.add((int) samples[i]);
                 });
         queue.start();
         queue.submit(new float[]{1, 2, 3}, 3);
         queue.submit(new float[]{4, 5}, 2);
         queue.closeAndJoin();
-        assertEquals(15, sum.get());
+        assertEquals(java.util.Arrays.asList(1, 2, 3, 4, 5), received);
+    }
+
+    @Test
+    public void producerBackpressureDoesNotLoseOrReorderBlocks() throws Exception {
+        List<Integer> received = java.util.Collections.synchronizedList(new ArrayList<>());
+        PcmChunkQueue queue = new PcmChunkQueue(2, 1, (samples, count) -> {
+            try { Thread.sleep(1); } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw e;
+            }
+            received.add((int) samples[0]);
+        });
+        queue.start();
+        for (int i = 0; i < 200; i++) queue.submit(new float[]{i}, 1);
+        queue.closeAndJoin();
+        assertEquals(200, received.size());
+        for (int i = 0; i < 200; i++)
+            assertEquals("PCM order changed at index " + i, i, (int) received.get(i));
     }
 
     @Test
