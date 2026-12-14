@@ -188,6 +188,7 @@ onmessage = ev => {
       if (m.finish) stop();
     } else if (m.type === "audio") {
       if (S) postMessage({ type: "events", ev: JSON.parse(str(withPcm(m.x, p => x.tinyasr_session_push(S, p, m.x.length)))) });
+      postMessage({ type: "audio-ack" });
     } else if (m.type === "file-finish") {
       const t = fileSessionStartedAt;
       const lang = S ? str(x.tinyasr_session_lang(S)) : "";
@@ -375,6 +376,7 @@ let fileQueue = [], queueIndex = -1, currentFile = null, fileCues = [], stopQueu
 let queueGeneration = 0, activeDecodeContext = null, uiInitialized = false;
 let fileAudioContext = null, fileMediaSource = null, fileProcessor = null;
 let filePendingChunks = [], filePendingSamples = 0, fileStreamStarted = false, fileStreamStarting = false, fileStreamEnded = false;
+let fileWorkerPending = 0, fileAudioBacklog = [];
 let fileResamplePosition = 0, fileResamplePrevious = null, fileLastProgress = 0, fileOriginalControls = true;
 let paras = [[]], frozen = [], openW = [], tail = [];  // frozen words, per recording (paragraph)
 const loaded = {}, loading = {};
@@ -584,6 +586,9 @@ function onWorker(ev) {
     show();
   } else if (m.type === "progress") {
     status(`Transcribing… <progress value="${m.done}" max="1"></progress> ${(100 * m.done).toFixed(0)}%`);
+  } else if (m.type === "audio-ack") {
+    fileWorkerPending = Math.max(0,fileWorkerPending-1);
+    pumpFileAudio(queueGeneration);
   } else if (m.type === "filedone") {
     finishCurrentFile(m).catch(err => { status("Could not save output: " + esc(err.message)); busy(false); });
   }
@@ -861,6 +866,7 @@ async function processNextFile(generation = queueGeneration) {
   busy(true); $("stop-file").hidden = false; $("stop-file").disabled = false;
   $("speed").disabled = true;
   filePendingChunks = []; filePendingSamples = 0; fileStreamStarted = false; fileStreamStarting = false; fileStreamEnded = false;
+  fileWorkerPending = 0; fileAudioBacklog = [];
   fileResamplePosition = 0; fileResamplePrevious = null; fileLastProgress = 0;
   fileOriginalControls = pl.controls; pl.controls = false; pl.playbackRate = 1;
   try {
@@ -899,7 +905,7 @@ async function processNextFile(generation = queueGeneration) {
         filePendingChunks.push(pcm); filePendingSamples += pcm.length;
         if (filePendingSamples >= 15 * 16000) beginFileStream(generation).catch(err => failFileStream(err,generation));
       } else {
-        worker.postMessage({ type:"audio", x:pcm }, [pcm.buffer]);
+        queueFileAudio(pcm);
       }
       const duration = Number.isFinite(pl.duration) ? pl.duration : 0;
       if (duration && pl.currentTime - fileLastProgress >= 1) {
@@ -953,18 +959,38 @@ async function beginFileStream(generation) {
     if (generation !== queueGeneration) return;
     const allowed = codes(modelFile,L);
     worker.postMessage({type:"start",file:modelFile,langs:allowed,start:allowed.split(",")[0]});
-    for (const chunk of filePendingChunks) worker.postMessage({type:"audio",x:chunk},[chunk.buffer]);
+    fileAudioBacklog.push(...filePendingChunks);
     filePendingChunks = []; filePendingSamples = 0; fileStreamStarted = true; fileStreamStarting = false;
     status("Transcribing streamed audio…");
-    if (fileStreamEnded) finishFileStream(generation);
-    else {
-      await fileAudioContext.resume();
-      const p = pl.play(); if (p?.catch) p.catch(err => failFileStream(err,generation));
-    }
+    pumpFileAudio(generation);
   } catch (err) {
     fileStreamStarting = false;
     throw err;
   }
+}
+function queueFileAudio(pcm) {
+  fileAudioBacklog.push(pcm);
+  pumpFileAudio(queueGeneration);
+}
+function pumpFileAudio(generation) {
+  if (generation !== queueGeneration || !fileStreamStarted || !currentFile) return;
+  while (fileWorkerPending < 3 && fileAudioBacklog.length) {
+    const chunk = fileAudioBacklog.shift();
+    fileWorkerPending++;
+    worker.postMessage({type:"audio",x:chunk},[chunk.buffer]);
+  }
+  const pl = $("player");
+  if (fileAudioBacklog.length || fileWorkerPending >= 3) {
+    if (!pl.paused) pl.pause();
+  } else if (!fileStreamEnded && fileWorkerPending <= 1 && pl.paused) {
+    fileAudioContext.resume().then(() => pl.play()).catch(err => failFileStream(err,generation));
+  }
+  maybeFinishFileStream(generation);
+}
+function maybeFinishFileStream(generation) {
+  if (generation !== queueGeneration || !fileStreamStarted || !fileStreamEnded) return;
+  if (fileAudioBacklog.length || fileWorkerPending) return;
+  finishFileStream(generation);
 }
 function finishFileStream(generation) {
   if (generation !== queueGeneration || !fileStreamStarted || !currentFile) return;
@@ -984,6 +1010,7 @@ async function cleanupFileAudio() {
   if (fileMediaSource) { try { fileMediaSource.disconnect(); } catch {} }
   if (fileAudioContext && fileAudioContext.state === "running") { try { await fileAudioContext.suspend(); } catch {} }
   filePendingChunks = []; filePendingSamples = 0; fileStreamStarted = false; fileStreamStarting = false;
+  fileWorkerPending = 0; fileAudioBacklog = [];
   pl.controls = fileOriginalControls;
   $("speed").disabled = false;
 }
