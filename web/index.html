@@ -1043,7 +1043,107 @@ async function saveGeneratedOutput(file, text, ext, mime) {
   const url = URL.createObjectURL(blob), a = document.createElement("a");
   a.href=url; a.download=name; a.click(); setTimeout(()=>URL.revokeObjectURL(url),5000);
 }
-async function finishCurrentFile(meta, generation = queueGeneration) {
+async let nativeMode = false, nativeQueue = [], nativeIndex = 0, nativeStopRequested = false;
+
+window.onNativeFilesSelected = files => {
+  if (!Array.isArray(files) || !files.length) return;
+  if (recording || !ready || nativeMode) { status("Finish the current operation before selecting files."); return; }
+  nativeQueue = files;
+  nativeIndex = 0;
+  nativeStopRequested = false;
+  nativeMode = true;
+  stopQueue = false;
+  fileQueue = [];
+  queueIndex = -1;
+  $("stop-file").hidden = false;
+  $("stop-file").disabled = false;
+  $("speed").disabled = true;
+  busy(true);
+  startNativeNext();
+};
+
+function startNativeNext() {
+  if (!nativeMode) return;
+  if (nativeStopRequested || nativeIndex >= nativeQueue.length) {
+    nativeMode = false;
+    nativeQueue = [];
+    currentFile = null;
+    fileMode = false;
+    $("stop-file").hidden = true;
+    $("speed").disabled = false;
+    busy(false);
+    status(nativeStopRequested ? "Native processing stopped. Partial transcript saved." : "All selected files processed.");
+    $("queue").textContent = "";
+    return;
+  }
+  const f = nativeQueue[nativeIndex++];
+  currentFile = { name: f.name || ("audio-" + nativeIndex) };
+  fileCues = [];
+  fileMode = true;
+  clearText();
+  manuallyEdited = false;
+  $("queue").textContent = "Native processing " + nativeIndex + " of " + nativeQueue.length + ": " + currentFile.name;
+  $("stop-file").hidden = false;
+  $("stop-file").disabled = false;
+  const language = auto() ? lastLang() : ($("lang").value || lastLang());
+  status("Preparing native decoder: " + esc(currentFile.name));
+  try { AndroidIme.transcribeNative(f.uri, language); }
+  catch (err) { finishNativeCurrent("error", String(err)); }
+}
+
+async function finishNativeCurrent(kind, payload) {
+  if (!nativeMode || !currentFile) return;
+  if (kind === "complete" && payload) {
+    try {
+      const finalEvents = JSON.parse(payload);
+      if (Array.isArray(finalEvents) && finalEvents.length)
+        onWorker({ data: { type: "events", ev: finalEvents } });
+    } catch {}
+  }
+  const f = currentFile;
+  try {
+    const format = $("format").value;
+    const output = format === "srt" ? makeSrt() : outputText();
+    if (output.trim()) await saveGeneratedOutput(f, output, format,
+      format === "srt" ? "application/x-subrip" : "text/plain");
+    $("queue").textContent = (kind === "error" ? "Error; partial output saved: " : "Saved: ") + f.name;
+    if (kind === "error") status("Native processing failed for " + esc(f.name) + ": " + esc(payload || "Unknown error"));
+    else status("Saved " + esc(f.name));
+  } catch (err) {
+    status("Could not save " + esc(f.name) + ": " + esc(err.message));
+    nativeStopRequested = true;
+  }
+  currentFile = null;
+  fileMode = false;
+  if (kind === "error") nativeStopRequested = true;
+  startNativeNext();
+}
+
+window.onNativeAsrMessage = (kind, payload) => {
+  if (!nativeMode) return;
+  if (kind === "events") {
+    try {
+      const events = JSON.parse(payload || "[]");
+      if (Array.isArray(events)) onWorker({ data: { type: "events", ev: events } });
+    } catch (err) { status("Invalid native recognition event: " + esc(err.message)); }
+  } else if (kind === "progress") {
+    const percent = Math.max(0, Math.min(99, Number(payload) || 0));
+    status("Native transcription… <progress value=\"" + percent + "\" max=\"100\"></progress> " + percent + "%");
+  } else if (kind === "complete") {
+    finishNativeCurrent("complete", payload);
+  } else if (kind === "error") {
+    finishNativeCurrent("error", payload);
+  }
+};
+
+$("filebtn").addEventListener("click", ev => {
+  if (window.AndroidIme && typeof AndroidIme.pickNativeFiles === "function") {
+    ev.preventDefault();
+    if (ready && !recording && !nativeMode) AndroidIme.pickNativeFiles();
+  }
+}, true);
+
+function finishCurrentFile(meta, generation = queueGeneration) {
   if (generation !== queueGeneration || !currentFile) return;
   await cleanupFileAudio();
   if (generation !== queueGeneration) return;
@@ -1065,6 +1165,13 @@ async function finishCurrentFile(meta, generation = queueGeneration) {
   processNextFile(generation);
 }
 $("stop-file").onclick = async () => {
+  if (nativeMode) {
+    nativeStopRequested = true;
+    $("stop-file").disabled = true;
+    status("Stopping native transcription…");
+    if (window.AndroidIme?.stopNativeTranscription) AndroidIme.stopNativeTranscription();
+    return;
+  }
   // Invalidate every continuation belonging to the old queue before touching resources.
   // This prevents a pending model-load or language-detection promise from starting work after Stop.
   queueGeneration++;
