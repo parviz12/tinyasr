@@ -12,6 +12,7 @@ import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Locale;
+import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.zip.GZIPInputStream;
 
@@ -89,6 +90,7 @@ final class NativeFileTranscriber {
             long lastProgressAt = 0;
             float phase = 0f;
             float[] chunk = new float[PUSH_SAMPLES];
+            float[] decodedMono = new float[4096];
             int chunkSize = 0;
 
             while (!outputEnded && !cancelled.get()) {
@@ -122,6 +124,10 @@ final class NativeFileTranscriber {
                     if (sampleRate <= 0 || channels <= 0)
                         throw new IllegalArgumentException("مشخصات PCM خروجی رمزگشا نامعتبر است.");
                 } else if (outIndex >= 0) {
+                    // Convert the codec-owned output into a reusable mono scratch array,
+                    // then release the codec buffer BEFORE running inference. Holding a
+                    // MediaCodec output buffer while ASR runs can starve the decoder.
+                    int frames = 0;
                     ByteBuffer out = codec.getOutputBuffer(outIndex);
                     if (out != null && info.size > 0) {
                         out.order(ByteOrder.LITTLE_ENDIAN);
@@ -129,33 +135,35 @@ final class NativeFileTranscriber {
                         out.limit(info.offset + info.size);
                         int bytesPerSample = pcmEncoding == 4 ? 4 : 2; // PCM_FLOAT or PCM_16BIT
                         int frameBytes = bytesPerSample * channels;
-                        int frames = info.size / frameBytes;
+                        frames = info.size / frameBytes;
+                        if (frames > decodedMono.length)
+                            decodedMono = Arrays.copyOf(decodedMono, frames);
                         for (int f = 0; f < frames; f++) {
                             float mono = 0f;
                             for (int ch = 0; ch < channels; ch++) {
-                                float v;
-                                if (pcmEncoding == 4) {
-                                    v = out.getFloat();
-                                } else {
-                                    v = out.getShort() / 32768.0f;
-                                }
+                                float v = pcmEncoding == 4
+                                        ? out.getFloat()
+                                        : out.getShort() / 32768.0f;
                                 mono += v;
                             }
-                            mono /= channels;
-                            phase += TARGET_RATE;
-                            if (phase >= sampleRate) {
-                                phase -= sampleRate;
-                                chunk[chunkSize++] = Math.max(-1f, Math.min(1f, mono));
-                                if (chunkSize == chunk.length) {
-                                    pushChunk(chunk, chunkSize);
-                                    chunkSize = 0;
-                                    if (cancelled.get()) break;
-                                }
-                            }
+                            decodedMono[f] = Math.max(-1f, Math.min(1f, mono / channels));
                         }
                     }
                     boolean eos = (info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0;
                     codec.releaseOutputBuffer(outIndex, false);
+
+                    // Inference is deliberately outside the codec-buffer ownership window.
+                    for (int f = 0; f < frames && !cancelled.get(); f++) {
+                        phase += TARGET_RATE;
+                        if (phase >= sampleRate) {
+                            phase -= sampleRate;
+                            chunk[chunkSize++] = decodedMono[f];
+                            if (chunkSize == chunk.length) {
+                                pushChunk(chunk, chunkSize);
+                                chunkSize = 0;
+                            }
+                        }
+                    }
                     if (durationUs > 0 && SystemClock.elapsedRealtime() - lastProgressAt > 250) {
                         long position = Math.max(0, extractor.getSampleTime());
                         listener.onProgress((int)Math.min(99, position * 100 / durationUs));
