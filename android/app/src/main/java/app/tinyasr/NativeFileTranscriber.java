@@ -88,7 +88,8 @@ final class NativeFileTranscriber {
             long durationUs = inputFormat.containsKey(MediaFormat.KEY_DURATION)
                     ? inputFormat.getLong(MediaFormat.KEY_DURATION) : 0L;
             long lastProgressAt = 0;
-            float phase = 0f;
+            StreamingPcmResampler resampler = new StreamingPcmResampler(sampleRate, TARGET_RATE);
+            float[] resampled = new float[2];
             float[] chunk = new float[PUSH_SAMPLES];
             float[] decodedMono = new float[4096];
             int chunkSize = 0;
@@ -115,8 +116,12 @@ final class NativeFileTranscriber {
                 int outIndex = codec.dequeueOutputBuffer(info, 10000);
                 if (outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     MediaFormat outFormat = codec.getOutputFormat();
-                    if (outFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE))
-                        sampleRate = outFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE);
+                    int reportedRate = outFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE)
+                            ? outFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE) : sampleRate;
+                    if (reportedRate != sampleRate) {
+                        sampleRate = reportedRate;
+                        resampler = new StreamingPcmResampler(sampleRate, TARGET_RATE);
+                    }
                     if (outFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT))
                         channels = outFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT);
                     if (outFormat.containsKey(MediaFormat.KEY_PCM_ENCODING))
@@ -154,10 +159,9 @@ final class NativeFileTranscriber {
 
                     // Inference is deliberately outside the codec-buffer ownership window.
                     for (int f = 0; f < frames && !cancelled.get(); f++) {
-                        phase += TARGET_RATE;
-                        if (phase >= sampleRate) {
-                            phase -= sampleRate;
-                            chunk[chunkSize++] = decodedMono[f];
+                        int produced = resampler.process(decodedMono[f], resampled);
+                        for (int r = 0; r < produced; r++) {
+                            chunk[chunkSize++] = resampled[r];
                             if (chunkSize == chunk.length) {
                                 pushChunk(chunk, chunkSize);
                                 chunkSize = 0;
