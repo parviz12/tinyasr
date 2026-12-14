@@ -1,9 +1,10 @@
 package app.tinyasr;
 
 /**
- * Streaming mono PCM resampler. A 64-tap Hamming-windowed sinc FIR suppresses
- * aliasing before downsampling. State is retained across MediaCodec output buffers.
- * The object is owned by one background worker thread.
+ * Streaming mono PCM resampler using a 64-tap Hamming-windowed sinc FIR.
+ * The low-pass cutoff is reduced for downsampling to suppress aliasing.
+ * Rational phase and FIR history are preserved across input buffers.
+ * Owned by one background worker thread.
  */
 final class StreamingPcmResampler {
     private static final int TAPS = 64;
@@ -23,7 +24,7 @@ final class StreamingPcmResampler {
         buildLowPass();
     }
 
-    /** Writes zero, one, or more output samples into out; returns the number written. */
+    /** Writes generated samples into out and returns the number written. */
     int process(float sample, float[] out) {
         history[historyPos] = sample;
         float filtered = 0f;
@@ -34,19 +35,18 @@ final class StreamingPcmResampler {
         }
         if (++historyPos == TAPS) historyPos = 0;
 
+        long oldPhase = phase;
         phase += outputRate;
+        long nextCrossing = inputRate - oldPhase;
         int produced = 0;
         while (phase >= inputRate) {
+            if (produced >= out.length)
+                throw new IllegalArgumentException("Resampler output buffer is too small");
+            // Locate each output instant between the previous and current input sample.
+            float fraction = Math.max(0f, Math.min(1f, nextCrossing / (float) outputRate));
+            out[produced++] = previousFiltered + (filtered - previousFiltered) * fraction;
             phase -= inputRate;
-            if (produced >= out.length) break;
-            if (inputRate > outputRate) {
-                out[produced++] = filtered;
-            } else {
-                // For common 8 kHz speech sources, interpolate the filtered signal
-                // between adjacent input samples rather than dropping/duplicating frames.
-                float fraction = 1f - (float) phase / outputRate;
-                out[produced++] = previousFiltered + (filtered - previousFiltered) * fraction;
-            }
+            nextCrossing += inputRate;
         }
         previousFiltered = filtered;
         return produced;
