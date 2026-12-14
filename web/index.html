@@ -841,10 +841,12 @@ async function processNextFile(generation = queueGeneration) {
   pl.style.height = video ? "" : "54px"; pl.style.background = video ? "#000" : "transparent";
   busy(true); $("stop-file").hidden = false;
   cancelBuffer = new Int32Array(new SharedArrayBuffer(4));
+  let localDecodeContext = null;
   try {
     const mi = +$("model").value;
     status(`Decoding ${esc(f.name)}…`);
     const tmp = new AudioContext();
+    localDecodeContext = tmp;
     activeDecodeContext = tmp;
     const bytes = await f.arrayBuffer();
     if (generation !== queueGeneration) return;
@@ -887,8 +889,8 @@ async function processNextFile(generation = queueGeneration) {
     status("Could not decode " + esc(f.name) + ": " + esc(err.message));
     await finishCurrentFile({canceled:true,lang:langs(),rtf:0,decodeError:true}, generation);
   } finally {
-    if (activeDecodeContext && generation !== queueGeneration) {
-      try { await activeDecodeContext.close(); } catch {}
+    if (localDecodeContext && activeDecodeContext === localDecodeContext) {
+      try { await localDecodeContext.close(); } catch {}
       activeDecodeContext = null;
     }
   }
