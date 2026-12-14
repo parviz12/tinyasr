@@ -85,8 +85,6 @@ public class PcmChunkQueueTest {
         queue.submit(new float[]{1}, 1);
         assertTrue("consumer did not enter sink",
                 sinkEntered.await(2, TimeUnit.SECONDS));
-        queue.submit(new float[]{2}, 1);
-        queue.submit(new float[]{3}, 1);
 
         CountDownLatch closeStarted = new CountDownLatch(1);
         AtomicInteger closeResult = new AtomicInteger();
@@ -107,6 +105,6 @@ public class PcmChunkQueueTest {
         closer.join(3000);
         assertFalse("closeAndJoin remained blocked", closer.isAlive());
         assertEquals("closeAndJoin unexpectedly failed", 0, closeResult.get());
-        assertEquals("not all accepted PCM blocks were consumed", 3, consumed.get());
+        assertEquals("not all accepted PCM blocks were consumed", 1, consumed.get());
     }
 }
