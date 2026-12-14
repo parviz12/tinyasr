@@ -441,7 +441,10 @@ function getModel(i) {
   const M = MODELS[i];
   if (loaded[M.file]) return Promise.resolve();
   if (loading[M.file]) return loading[M.file].p;
-  let done; const p = new Promise(r => done = r); loading[M.file] = { p, done };
+  const targetWorker = worker;
+  let done, fail;
+  const p = new Promise((resolve, reject) => { done = resolve; fail = reject; });
+  loading[M.file] = { p, done, fail };
   (async () => {
     const dl = $("dl"); dl.hidden = false;
     const show = (a, b) => dl.innerHTML = `Downloading the ${esc(M.name)} model… <progress value="${a}" max="${b || 1}"></progress> ${(a / 1e6).toFixed(1)} / ${(b / 1e6).toFixed(1)} MB`;
@@ -449,11 +452,16 @@ function getModel(i) {
       const r = await fetchModelFile(BASE + M.file);
       const total = +r.headers.get("content-length") || M.mb * 1e6, rd = r.body.getReader(), parts = [];
       let got = 0; show(0, total);
-      for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); got += value.length; show(got, total); }
+      for (;;) { const { done: end, value } = await rd.read(); if (end) break; parts.push(value); got += value.length; show(got, total); }
       dl.innerHTML = `Loading the ${esc(M.name)} model…`;
       const buf = await gunzip(await new Blob(parts).arrayBuffer());
-      worker.postMessage({ type: "model", file: M.file, buf }, [buf]);
-    } catch (err) { dl.innerHTML = `Could not download ${esc(BASE + M.file)}: ${esc(err.message)}`; }
+      if (!targetWorker || targetWorker !== worker) throw new Error("Recognition engine was restarted during model loading.");
+      targetWorker.postMessage({ type: "model", file: M.file, buf }, [buf]);
+    } catch (err) {
+      dl.innerHTML = `Could not download ${esc(BASE + M.file)}: ${esc(err.message)}`;
+      if (loading[M.file]?.p === p) delete loading[M.file];
+      fail(err);
+    }
   })();
   return p;
 }
@@ -546,7 +554,8 @@ function onWorker(ev) {
       busy(false);
     status(`Ready${m.threads > 1 ? ` (${m.threads} threads)` : ""}. The speech model downloads when you first use it (about 31 MB).`);
   } else if (m.type === "loaded") {
-    loaded[m.file] = true; $("dl").hidden = true; loading[m.file].done();
+    loaded[m.file] = true; $("dl").hidden = true;
+    const pending = loading[m.file]; delete loading[m.file]; if (pending) pending.done();
   } else if (m.type === "error") {
     status("Error: " + esc(m.text));
     if (fileMode && currentFile) finishCurrentFile({canceled:true,decodeError:true,lang:langs(),rtf:0}).catch(err => status("Save failed: " + esc(err.message)));
@@ -978,7 +987,7 @@ $("stop-file").onclick = async () => {
   busy(true);
   status("Processing stopped. Restarting the recognition engine…");
   try { await boot(); }
-  catch (err) { busy(false); status("Engine restart failed: " + esc(err.message) + ". Close and reopen the app."); }
+  catch (err) { status("Engine restart failed: " + esc(err.message) + ". Close and reopen the app."); }
 };
 $("speed").addEventListener("change", () => { $("player").playbackRate = Number($("speed").value) || 1; });
 
