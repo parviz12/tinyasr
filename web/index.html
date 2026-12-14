@@ -924,7 +924,7 @@ async function processNextFile(generation = queueGeneration) {
       if (generation !== queueGeneration) return;
       fileStreamEnded = true;
       if (!fileStreamStarted) beginFileStream(generation).catch(err => failFileStream(err,generation));
-      else finishFileStream(generation);
+      else maybeFinishFileStream(generation);
     };
     const resumePromise = fileAudioContext.resume();
     const playPromise = pl.play();
