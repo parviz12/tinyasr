@@ -49,14 +49,16 @@ Java_app_tinyasr_TinyASRNative_push(JNIEnv* env, jclass, jfloatArray input) {
 // Zero-copy PCM entry point for MediaCodec/native file decoding.
 // The caller must pass a direct ByteBuffer containing native-order float32 PCM.
 extern "C" JNIEXPORT jstring JNICALL
-Java_app_tinyasr_TinyASRNative_pushDirect(JNIEnv* env, jclass, jobject input) {
+Java_app_tinyasr_TinyASRNative_pushDirect(JNIEnv* env, jclass, jobject input, jint sampleCount) {
     std::lock_guard<std::mutex> lock(g_mutex);
     if (!g_session || !input) return env->NewStringUTF("[]");
     auto* pcm = static_cast<const float*>(env->GetDirectBufferAddress(input));
     const jlong bytes = env->GetDirectBufferCapacity(input);
-    if (!pcm || bytes <= 0 || bytes % static_cast<jlong>(sizeof(float)) != 0)
+    if (!pcm || bytes <= 0 || bytes % static_cast<jlong>(sizeof(float)) != 0 || sampleCount <= 0)
         return env->NewStringUTF("[]");
-    const size_t samples = static_cast<size_t>(bytes / sizeof(float));
+    const size_t capacitySamples = static_cast<size_t>(bytes / sizeof(float));
+    const size_t samples = static_cast<size_t>(sampleCount);
+    if (samples > capacitySamples) return env->NewStringUTF("[]");
     const char* json = tinyasr_session_push(g_session, pcm, samples);
     return env->NewStringUTF(json ? json : "[]");
 }
