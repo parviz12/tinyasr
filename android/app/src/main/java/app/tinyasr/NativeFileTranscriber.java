@@ -1,6 +1,7 @@
 package app.tinyasr;
 
 import android.content.Context;
+import android.media.AudioFormat;
 import android.media.MediaCodec;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
@@ -89,7 +90,8 @@ final class NativeFileTranscriber {
                     ? inputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE) : 48000;
             int channels = inputFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)
                     ? inputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT) : 1;
-            int pcmEncoding = 2; // AudioFormat.ENCODING_PCM_16BIT
+            int pcmEncoding = AudioFormat.ENCODING_PCM_16BIT;
+            validatePcmFormat(sampleRate, channels, pcmEncoding);
             long durationUs = inputFormat.containsKey(MediaFormat.KEY_DURATION)
                     ? inputFormat.getLong(MediaFormat.KEY_DURATION) : 0L;
             long lastProgressAt = 0;
@@ -98,6 +100,7 @@ final class NativeFileTranscriber {
             float[] chunk = new float[PUSH_SAMPLES];
             float[] decodedMono = new float[4096];
             int chunkSize = 0;
+            boolean pcmOutputStarted = false;
 
             while (!outputEnded && !cancelled.get()) {
                 if (!inputEnded) {
@@ -123,16 +126,20 @@ final class NativeFileTranscriber {
                     MediaFormat outFormat = codec.getOutputFormat();
                     int reportedRate = outFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE)
                             ? outFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE) : sampleRate;
+                    int reportedChannels = outFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)
+                            ? outFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT) : channels;
+                    int reportedEncoding = outFormat.containsKey(MediaFormat.KEY_PCM_ENCODING)
+                            ? outFormat.getInteger(MediaFormat.KEY_PCM_ENCODING) : pcmEncoding;
+                    validatePcmFormat(reportedRate, reportedChannels, reportedEncoding);
+                    if (pcmOutputStarted && (reportedRate != sampleRate
+                            || reportedChannels != channels || reportedEncoding != pcmEncoding))
+                        throw new IllegalStateException("قالب صدای خروجی رمزگشا در میانه پردازش تغییر کرد.");
                     if (reportedRate != sampleRate) {
                         sampleRate = reportedRate;
                         resampler = new StreamingPcmResampler(sampleRate, TARGET_RATE);
                     }
-                    if (outFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT))
-                        channels = outFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT);
-                    if (outFormat.containsKey(MediaFormat.KEY_PCM_ENCODING))
-                        pcmEncoding = outFormat.getInteger(MediaFormat.KEY_PCM_ENCODING);
-                    if (sampleRate <= 0 || channels <= 0)
-                        throw new IllegalArgumentException("مشخصات PCM خروجی رمزگشا نامعتبر است.");
+                    channels = reportedChannels;
+                    pcmEncoding = reportedEncoding;
                 } else if (outIndex >= 0) {
                     // Convert the codec-owned output into a reusable mono scratch array,
                     // then release the codec buffer BEFORE running inference. Holding a
@@ -143,15 +150,20 @@ final class NativeFileTranscriber {
                         out.order(ByteOrder.LITTLE_ENDIAN);
                         out.position(info.offset);
                         out.limit(info.offset + info.size);
-                        int bytesPerSample = pcmEncoding == 4 ? 4 : 2; // PCM_FLOAT or PCM_16BIT
+                        int bytesPerSample = pcmEncoding == AudioFormat.ENCODING_PCM_FLOAT
+                                ? Float.BYTES : Short.BYTES;
                         int frameBytes = bytesPerSample * channels;
+                        if (info.offset < 0 || info.size < 0 || info.offset > out.capacity()
+                                || info.size > out.capacity() - info.offset || info.size % frameBytes != 0)
+                            throw new IllegalStateException("بافر صوتی رمزگشا اندازه یا محدوده نامعتبر دارد.");
                         frames = info.size / frameBytes;
+                        if (frames > 0) pcmOutputStarted = true;
                         if (frames > decodedMono.length)
                             decodedMono = Arrays.copyOf(decodedMono, frames);
                         for (int f = 0; f < frames; f++) {
                             float mono = 0f;
                             for (int ch = 0; ch < channels; ch++) {
-                                float v = pcmEncoding == 4
+                                float v = pcmEncoding == AudioFormat.ENCODING_PCM_FLOAT
                                         ? out.getFloat()
                                         : out.getShort() / 32768.0f;
                                 mono += v;
@@ -242,6 +254,14 @@ final class NativeFileTranscriber {
             while ((n = gzip.read(buf)) != -1) out.write(buf, 0, n);
             return out.toByteArray();
         }
+    }
+
+    private static void validatePcmFormat(int sampleRate, int channels, int encoding) {
+        if (sampleRate < 8000 || sampleRate > 192000 || channels < 1 || channels > 8)
+            throw new IllegalArgumentException("مشخصات نرخ نمونه‌برداری یا تعداد کانال‌های صوتی پشتیبانی نمی‌شود.");
+        if (encoding != AudioFormat.ENCODING_PCM_16BIT
+                && encoding != AudioFormat.ENCODING_PCM_FLOAT)
+            throw new IllegalArgumentException("رمزگشای دستگاه قالب PCM پشتیبانی‌نشده‌ای تولید کرده است.");
     }
 
     private static int findAudioTrack(MediaExtractor extractor) {
