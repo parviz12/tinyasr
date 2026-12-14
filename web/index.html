@@ -190,8 +190,9 @@ onmessage = ev => {
       if (S) postMessage({ type: "events", ev: JSON.parse(str(withPcm(m.x, p => x.tinyasr_session_push(S, p, m.x.length)))) });
     } else if (m.type === "file-finish") {
       const t = fileSessionStartedAt;
+      const lang = S ? str(x.tinyasr_session_lang(S)) : "";
       stop();
-      postMessage({ type: "filedone", canceled: false, rtf: t ? (performance.now() - t) / 1000 / Math.max(m.duration || 0.001, 0.001) : 0, lang: M ? str(x.tinyasr_session_lang(S)) : "" });
+      postMessage({ type: "filedone", canceled: false, rtf: t ? (performance.now() - t) / 1000 / Math.max(m.duration || 0.001, 0.001) : 0, lang });
     } else if (m.type === "stop") {
       stop(); postMessage({ type: "stopped" });
     } else if (m.type === "file") {
@@ -919,8 +920,9 @@ async function processNextFile(generation = queueGeneration) {
       if (!fileStreamStarted) beginFileStream(generation).catch(err => failFileStream(err,generation));
       else finishFileStream(generation);
     };
-    await fileAudioContext.resume();
+    const resumePromise = fileAudioContext.resume();
     const playPromise = pl.play();
+    await resumePromise;
     if (playPromise?.catch) playPromise.catch(err => failFileStream(err,generation));
     status("Reading audio in small streaming buffers; the full file is not loaded into RAM.");
   } catch (err) { await failFileStream(err,generation); }
@@ -1043,6 +1045,7 @@ $("stop-file").onclick = async () => {
   const stoppedFile = currentFile;
   const pl = $("player");
   try { pl.pause(); } catch {}
+  await cleanupFileAudio();
   if (activeDecodeContext) {
     try { await activeDecodeContext.close(); } catch {}
     activeDecodeContext = null;
