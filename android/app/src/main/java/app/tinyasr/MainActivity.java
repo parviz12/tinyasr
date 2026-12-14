@@ -3,6 +3,13 @@ package app.tinyasr;
 import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
+import android.content.ClipData;
+import android.database.Cursor;
+import android.provider.OpenableColumns;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import android.content.ContentValues;
 import android.os.Build;
 import android.provider.MediaStore;
@@ -35,10 +42,13 @@ public class MainActivity extends Activity {
     private static final int PORT = 18765;
     private static final int REQ_AUDIO = 41;
     private static final int REQ_FILE = 42;
+    private static final int REQ_NATIVE_FILE = 43;
     private WebView webView;
     private LocalServer server;
     private ValueCallback<Uri[]> fileCallback;
     private PermissionRequest pendingWebPermission;
+    private final ExecutorService nativeExecutor = Executors.newSingleThreadExecutor();
+    private volatile NativeFileTranscriber activeNativeTranscriber;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -139,7 +149,45 @@ public class MainActivity extends Activity {
             Uri[] result = WebChromeClient.FileChooserParams.parseResult(resultCode, data);
             fileCallback.onReceiveValue(result);
             fileCallback = null;
+        } else if (requestCode == REQ_NATIVE_FILE) {
+            if (resultCode != RESULT_OK || data == null) {
+                evalJs("window.onNativeFilesSelected && window.onNativeFilesSelected([])");
+                return;
+            }
+            JSONArray files = new JSONArray();
+            try {
+                ClipData clip = data.getClipData();
+                if (clip != null) {
+                    for (int i = 0; i < clip.getItemCount(); i++) addNativeUri(files, clip.getItemAt(i).getUri(), data);
+                } else if (data.getData() != null) {
+                    addNativeUri(files, data.getData(), data);
+                }
+            } catch (Exception ignored) {}
+            evalJs("window.onNativeFilesSelected && window.onNativeFilesSelected(" + files.toString() + ")");
         }
+    }
+
+    private void addNativeUri(JSONArray files, Uri uri, Intent data) throws Exception {
+        if (uri == null) return;
+        try {
+            getContentResolver().takePersistableUriPermission(uri,
+                    data.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION));
+        } catch (Exception ignored) {}
+        String name = uri.getLastPathSegment() == null ? "audio" : uri.getLastPathSegment();
+        try (Cursor cursor = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int col = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (col >= 0 && cursor.getString(col) != null) name = cursor.getString(col);
+            }
+        }
+        JSONObject item = new JSONObject();
+        item.put("uri", uri.toString());
+        item.put("name", name);
+        files.put(item);
+    }
+
+    private void evalJs(String script) {
+        runOnUiThread(() -> { if (webView != null) webView.evaluateJavascript(script, null); });
     }
 
     @Override public void onBackPressed() {
@@ -148,12 +196,53 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        NativeFileTranscriber current = activeNativeTranscriber;
+        if (current != null) current.cancel();
+        nativeExecutor.shutdownNow();
         if (webView != null) webView.destroy();
         if (server != null) server.stop();
         super.onDestroy();
     }
 
     public class ImeBridge {
+        @JavascriptInterface public void pickNativeFiles() {
+            runOnUiThread(() -> {
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("*/*");
+                intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"audio/*", "video/*"});
+                intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                try { startActivityForResult(intent, REQ_NATIVE_FILE); }
+                catch (Exception e) { evalJs("window.onNativeFilesSelected && window.onNativeFilesSelected([])"); }
+            });
+        }
+        @JavascriptInterface public void transcribeNative(String uriText, String language) {
+            if (uriText == null || uriText.isEmpty()) return;
+            nativeExecutor.execute(() -> {
+                NativeFileTranscriber transcriber = new NativeFileTranscriber(MainActivity.this, new NativeFileTranscriber.Listener() {
+                    @Override public void onEvent(String json) {
+                        evalJs("window.onNativeAsrMessage && window.onNativeAsrMessage('events'," + JSONObject.quote(json == null ? "[]" : json) + ")");
+                    }
+                    @Override public void onProgress(int percent) {
+                        evalJs("window.onNativeAsrMessage && window.onNativeAsrMessage('progress'," + percent + ")");
+                    }
+                    @Override public void onComplete(String finalJson) {
+                        evalJs("window.onNativeAsrMessage && window.onNativeAsrMessage('complete'," + JSONObject.quote(finalJson == null ? "[]" : finalJson) + ")");
+                    }
+                    @Override public void onError(String message) {
+                        evalJs("window.onNativeAsrMessage && window.onNativeAsrMessage('error'," + JSONObject.quote(message == null ? "Unknown error" : message) + ")");
+                    }
+                });
+                activeNativeTranscriber = transcriber;
+                try { transcriber.transcribe(Uri.parse(uriText), language); }
+                finally { if (activeNativeTranscriber == transcriber) activeNativeTranscriber = null; }
+            });
+        }
+        @JavascriptInterface public void stopNativeTranscription() {
+            NativeFileTranscriber current = activeNativeTranscriber;
+            if (current != null) current.cancel();
+        }
         @JavascriptInterface public void setLanguage(String language) {
             if (language == null) return;
             String code = language.trim().toLowerCase();
