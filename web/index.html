@@ -116,7 +116,7 @@ function withPcm(a, f) {
   new Float32Array(MEM.buffer, p, a.length).set(a);
   try { return f(p); } finally { x.tinyasr_dealloc(p, a.length * 4); }
 }
-let vad = null, para = null, fileCancel = null;
+let vad = null, para = null, fileCancel = null, fileSessionStartedAt = 0;
 
 function load(file, buf) {
   if (models[file]) return;
@@ -173,6 +173,7 @@ onmessage = ev => {
       M = models[m.file];
       const l = cstr(m.langs), s0 = m.start ? cstr(m.start) : null;
       S = x.tinyasr_session_new(M, l[0], s0 ? s0[0] : 0, x.tinyasr_clock(), BEAM, 0);
+      fileSessionStartedAt = performance.now();
       free(l); if (s0) free(s0);
     } else if (m.type === "replay") {
       // auto-detect switched the language: the old session is dropped (no events), a new one hears the recording so far
@@ -187,6 +188,10 @@ onmessage = ev => {
       if (m.finish) stop();
     } else if (m.type === "audio") {
       if (S) postMessage({ type: "events", ev: JSON.parse(str(withPcm(m.x, p => x.tinyasr_session_push(S, p, m.x.length)))) });
+    } else if (m.type === "file-finish") {
+      const t = fileSessionStartedAt;
+      stop();
+      postMessage({ type: "filedone", canceled: false, rtf: t ? (performance.now() - t) / 1000 / Math.max(m.duration || 0.001, 0.001) : 0, lang: M ? str(x.tinyasr_session_lang(S)) : "" });
     } else if (m.type === "stop") {
       stop(); postMessage({ type: "stopped" });
     } else if (m.type === "file") {
@@ -367,6 +372,9 @@ function saveLang(l) { try { localStorage.setItem("tinyasr.lang", l); } catch {}
 let worker, recording = null, recAudio = [], fileMode = false, ready = false;
 let fileQueue = [], queueIndex = -1, currentFile = null, fileCues = [], stopQueue = false, cancelBuffer = null;
 let queueGeneration = 0, activeDecodeContext = null, uiInitialized = false;
+let fileAudioContext = null, fileMediaSource = null, fileProcessor = null;
+let filePendingChunks = [], filePendingSamples = 0, fileStreamStarted = false, fileStreamStarting = false, fileStreamEnded = false;
+let fileResamplePosition = 0, fileResamplePrevious = null, fileLastProgress = 0, fileOriginalControls = true;
 let paras = [[]], frozen = [], openW = [], tail = [];  // frozen words, per recording (paragraph)
 const loaded = {}, loading = {};
 
@@ -845,65 +853,137 @@ async function processNextFile(generation = queueGeneration) {
   updateQueue("Processing " + (queueIndex+1) + " of " + fileQueue.length);
   const f = currentFile, pl = $("player");
   if (pl.src && pl.src.startsWith("blob:")) URL.revokeObjectURL(pl.src);
-  pl.src = URL.createObjectURL(f); pl.style.display = "block"; pl.dataset.p = "0";
+  pl.pause(); pl.src = URL.createObjectURL(f); pl.style.display = "block"; pl.dataset.p = "0";
   paraSrc[0] = pl.src;
   const video = f.type.startsWith("video");
   pl.style.height = video ? "" : "54px"; pl.style.background = video ? "#000" : "transparent";
-  busy(true); $("stop-file").hidden = false;
-  cancelBuffer = new Int32Array(new SharedArrayBuffer(4));
-  let localDecodeContext = null;
+  busy(true); $("stop-file").hidden = false; $("stop-file").disabled = false;
+  $("speed").disabled = true;
+  filePendingChunks = []; filePendingSamples = 0; fileStreamStarted = false; fileStreamStarting = false; fileStreamEnded = false;
+  fileResamplePosition = 0; fileResamplePrevious = null; fileLastProgress = 0;
+  fileOriginalControls = pl.controls; pl.controls = false; pl.playbackRate = 1;
   try {
-    const mi = +$("model").value;
-    status(`Decoding ${esc(f.name)}…`);
-    const tmp = new AudioContext();
-    localDecodeContext = tmp;
-    activeDecodeContext = tmp;
-    const bytes = await f.arrayBuffer();
-    if (generation !== queueGeneration) return;
-    const dec = await tmp.decodeAudioData(bytes);
-    if (generation !== queueGeneration) return;
-    const duration = dec.duration;
-    const off = new OfflineAudioContext(1, Math.ceil(duration * 16000), 16000);
-    const s = off.createBufferSource(); s.buffer = dec; s.connect(off.destination); s.start();
-    const rendered = await off.startRendering();
-    if (generation !== queueGeneration) return;
-    const x = rendered.getChannelData(0).slice();
-    if (activeDecodeContext === tmp) activeDecodeContext = null;
-    await tmp.close();
-    let L = auto() ? null : langs(), file = MODELS[mi]?.file;
-    if (auto()) {
-      let r = null;
-      const sp = speechOnly(x).length / 16000;
-      let first = null;
-      for (const [sec, minP] of [[Math.min(30, sp), 0.6], ...[...LID_AT].reverse()]) {
-        if (sec < 0.5) continue;
-        r = await verdict(x, sec, minP);
-        if (generation !== queueGeneration) return;
-        first = first || r;
-        if (r?.sure) break;
-      }
-      let mi2;
-      if (r?.sure && r.lang in MODEL_OF) { L = r.lang; mi2 = MODEL_OF[L]; saveLang(L); }
-      else {
-        const c = first && !first.sure ? candidates(first, lastLang()) : null;
-        if (c) { L = c.langs.join(","); mi2 = c.mi; }
-        else { L = lastLang(); mi2 = MODEL_OF[L]; }
-      }
-      file = MODELS[mi2].file; await getModel(mi2);
-    } else await getModel(mi);
-    if (generation !== queueGeneration) return;
-    status("Transcribing…");
-    worker.postMessage({ type:"file", file, x, langs:codes(file,L), cancelBuffer:cancelBuffer.buffer }, [x.buffer]);
-  } catch (err) {
-    if (generation !== queueGeneration) return;
-    status("Could not decode " + esc(f.name) + ": " + esc(err.message));
-    await finishCurrentFile({canceled:true,lang:langs(),rtf:0,decodeError:true}, generation);
-  } finally {
-    if (localDecodeContext && activeDecodeContext === localDecodeContext) {
-      try { await localDecodeContext.close(); } catch {}
-      activeDecodeContext = null;
+    if (!fileAudioContext) {
+      try { fileAudioContext = new AudioContext({ sampleRate: 16000 }); }
+      catch { fileAudioContext = new AudioContext(); }
+      fileMediaSource = fileAudioContext.createMediaElementSource(pl);
     }
+    if (fileProcessor) { try { fileProcessor.disconnect(); } catch {} }
+    fileProcessor = fileAudioContext.createScriptProcessor(4096, 2, 2);
+    fileProcessor.onaudioprocess = ev => {
+      if (generation !== queueGeneration || !currentFile) return;
+      const input = ev.inputBuffer, n = input.length;
+      const left = input.getChannelData(0), right = input.numberOfChannels > 1 ? input.getChannelData(1) : left;
+      const mono = new Float32Array(n);
+      for (let i=0;i<n;i++) mono[i] = (left[i] + right[i]) * 0.5;
+      let pcm;
+      if (fileAudioContext.sampleRate === 16000) pcm = mono;
+      else {
+        const previous = fileResamplePrevious;
+        const joined = previous === null ? mono : (() => { const a = new Float32Array(n+1); a[0]=previous; a.set(mono,1); return a; })();
+        const step = fileAudioContext.sampleRate / 16000, out = [];
+        let pos = fileResamplePosition;
+        while (pos < joined.length - 1) {
+          const ix = Math.floor(pos), frac = pos - ix;
+          out.push(joined[ix] * (1-frac) + joined[ix+1] * frac);
+          pos += step;
+        }
+        fileResamplePosition = pos - (joined.length - 1);
+        fileResamplePrevious = mono[n-1];
+        pcm = Float32Array.from(out);
+      }
+      if (!pcm.length) return;
+      // The first bounded window is retained for language detection/model selection.
+      if (!fileStreamStarted) {
+        filePendingChunks.push(pcm); filePendingSamples += pcm.length;
+        if (filePendingSamples >= 15 * 16000) beginFileStream(generation).catch(err => failFileStream(err,generation));
+      } else {
+        worker.postMessage({ type:"audio", x:pcm }, [pcm.buffer]);
+      }
+      const duration = Number.isFinite(pl.duration) ? pl.duration : 0;
+      if (duration && pl.currentTime - fileLastProgress >= 1) {
+        fileLastProgress = pl.currentTime;
+        status(`Streaming audio… <progress value="${pl.currentTime}" max="${duration}"></progress> ${Math.floor(pl.currentTime)} / ${Math.ceil(duration)} s`);
+      }
+      // Preserve audible playback through the processing node.
+      for (let ch=0; ch<ev.outputBuffer.numberOfChannels; ch++) {
+        const out = ev.outputBuffer.getChannelData(ch);
+        const src = input.getChannelData(Math.min(ch,input.numberOfChannels-1));
+        out.set(src);
+      }
+    };
+    fileMediaSource.connect(fileProcessor); fileProcessor.connect(fileAudioContext.destination);
+    pl.onended = () => {
+      if (generation !== queueGeneration) return;
+      fileStreamEnded = true;
+      if (!fileStreamStarted) beginFileStream(generation).catch(err => failFileStream(err,generation));
+      else finishFileStream(generation);
+    };
+    await fileAudioContext.resume();
+    const playPromise = pl.play();
+    if (playPromise?.catch) playPromise.catch(err => failFileStream(err,generation));
+    status("Reading audio in small streaming buffers; the full file is not loaded into RAM.");
+  } catch (err) { await failFileStream(err,generation); }
+}
+async function beginFileStream(generation) {
+  if (generation !== queueGeneration || fileStreamStarted || fileStreamStarting) return;
+  fileStreamStarting = true;
+  const pl = $("player"); pl.pause();
+  try {
+    let mi, L;
+    if (auto()) {
+      const total = filePendingSamples, x = new Float32Array(total);
+      let offset = 0; for (const c of filePendingChunks) { x.set(c,offset); offset += c.length; }
+      const speechSeconds = speechOnly(x).length / 16000;
+      let detected = null;
+      if (speechSeconds >= 0.5) detected = await verdict(x, Math.min(30,speechSeconds), 0.6);
+      if (generation !== queueGeneration) return;
+      if (detected?.sure && detected.lang in MODEL_OF) { L = detected.lang; mi = MODEL_OF[L]; saveLang(L); }
+      else {
+        const c = detected && !detected.sure ? candidates(detected,lastLang()) : null;
+        if (c) { L = c.langs.join(","); mi = c.mi; }
+        else { L = lastLang(); mi = MODEL_OF[L]; }
+      }
+    } else { mi = +$("model").value; L = langs(); }
+    const modelFile = MODELS[mi].file;
+    status("Loading recognition model…");
+    await getModel(mi);
+    if (generation !== queueGeneration) return;
+    const allowed = codes(modelFile,L);
+    worker.postMessage({type:"start",file:modelFile,langs:allowed,start:allowed.split(",")[0]});
+    for (const chunk of filePendingChunks) worker.postMessage({type:"audio",x:chunk},[chunk.buffer]);
+    filePendingChunks = []; filePendingSamples = 0; fileStreamStarted = true; fileStreamStarting = false;
+    status("Transcribing streamed audio…");
+    if (fileStreamEnded) finishFileStream(generation);
+    else {
+      await fileAudioContext.resume();
+      const p = pl.play(); if (p?.catch) p.catch(err => failFileStream(err,generation));
+    }
+  } catch (err) {
+    fileStreamStarting = false;
+    throw err;
   }
+}
+function finishFileStream(generation) {
+  if (generation !== queueGeneration || !fileStreamStarted || !currentFile) return;
+  fileStreamStarted = false;
+  worker.postMessage({type:"file-finish",duration:Number($("player").duration)||0});
+}
+async function failFileStream(err,generation) {
+  if (generation !== queueGeneration || !currentFile) return;
+  status("Could not process " + esc(currentFile.name) + ": " + esc(err?.message || err));
+  await finishCurrentFile({canceled:true,decodeError:true,lang:langs(),rtf:0},generation);
+}
+async function cleanupFileAudio() {
+  const pl = $("player");
+  try { pl.pause(); } catch {}
+  pl.onended = null;
+  if (fileProcessor) { fileProcessor.onaudioprocess = null; try { fileProcessor.disconnect(); } catch {} fileProcessor = null; }
+  if (fileMediaSource) { try { fileMediaSource.disconnect(); } catch {} }
+  if (fileAudioContext && fileAudioContext.state === "running") { try { await fileAudioContext.suspend(); } catch {} }
+  filePendingChunks = []; filePendingSamples = 0; fileStreamStarted = false; fileStreamStarting = false;
+  pl.controls = fileOriginalControls;
+  $("speed").disabled = false;
 }
 function srtTime(seconds) {
   const ms = Math.max(0, Math.round(seconds * 1000));
@@ -935,6 +1015,8 @@ async function saveGeneratedOutput(file, text, ext, mime) {
 }
 async function finishCurrentFile(meta, generation = queueGeneration) {
   if (generation !== queueGeneration || !currentFile) return;
+  await cleanupFileAudio();
+  if (generation !== queueGeneration) return;
   const f = currentFile, format = $("format").value;
   const text = outputText();
   const output = format === "srt" ? makeSrt() : text;
