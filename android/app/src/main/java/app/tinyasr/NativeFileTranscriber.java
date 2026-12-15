@@ -144,6 +144,9 @@ final class NativeFileTranscriber {
             // track format. Query the container metadata as a fallback; otherwise the
             // decoder can run normally while the UI remains stuck at 0%.
             if (durationUs <= 0L) durationUs = readDurationUs(uri);
+            // Unknown duration is not a decoding failure: ask the UI to show an
+            // indeterminate progress indicator instead of a misleading fixed 0%.
+            if (durationUs <= 0L) listener.onProgress(-1);
             long lastProgressAt = 0;
             int lastProgressPercent = 0;
             StreamingPcmResampler resampler = new StreamingPcmResampler(sampleRate, TARGET_RATE);
