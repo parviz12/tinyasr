@@ -72,6 +72,11 @@ final class NativeFileTranscriber {
         long peakJavaHeapBytes = 0L;
         long peakNativeHeapBytes = 0L;
         int maxCodecFrameSamples = 0;
+        long inputPackets = 0L;
+        long outputBuffers = 0L;
+        long lastOutputPtsUs = -1L;
+        String currentStage = "initializing";
+        String codecMime = "unknown";
         long nextMemorySampleAt = startedAt;
         try {
             if (cancelled.get()) {
@@ -81,7 +86,8 @@ final class NativeFileTranscriber {
             long[] initialMemory = sampleMemory();
             peakJavaHeapBytes = initialMemory[0];
             peakNativeHeapBytes = initialMemory[1];
-            listener.onStage("loading_model");
+            currentStage = "loading_model";
+            listener.onStage(currentStage);
             String lang = normalizeLanguage(language);
             String model = ("de".equals(lang) || "fr".equals(lang)) ? "fr-de.tzf.gz" : "en-fa.tzf.gz";
             long modelLoadStartedAt = SystemClock.elapsedRealtime();
@@ -94,7 +100,8 @@ final class NativeFileTranscriber {
                 listener.onComplete("[]");
                 return;
             }
-            listener.onStage("starting_session");
+            currentStage = "starting_session";
+            listener.onStage(currentStage);
             if (!TinyASRNative.startSession(lang)) throw new IllegalStateException("ساخت نشست تشخیص گفتار ناموفق بود.");
             sessionStarted = true;
             // Decode and ASR now run on separate workers. The queue is bounded to
@@ -102,21 +109,26 @@ final class NativeFileTranscriber {
             pcmQueue = new PcmChunkQueue(4, PUSH_SAMPLES, this::pushChunk);
             pcmQueue.start();
 
-            listener.onStage("opening_media");
+            currentStage = "opening_media";
+            listener.onStage(currentStage);
             extractor.setDataSource(context, uri, null);
-            listener.onStage("finding_audio_track");
+            currentStage = "finding_audio_track";
+            listener.onStage(currentStage);
             int track = findAudioTrack(extractor);
             if (track < 0) throw new IllegalArgumentException("فایل دارای مسیر صوتی قابل‌خواندن نیست.");
             extractor.selectTrack(track);
             MediaFormat inputFormat = extractor.getTrackFormat(track);
             String mime = inputFormat.getString(MediaFormat.KEY_MIME);
+            codecMime = mime == null ? "unknown" : mime;
             if (mime == null) throw new IllegalArgumentException("قالب صوتی فایل مشخص نیست.");
 
-            listener.onStage("configuring_decoder");
+            currentStage = "configuring_decoder";
+            listener.onStage(currentStage);
             codec = MediaCodec.createDecoderByType(mime);
             codec.configure(inputFormat, null, null, 0);
             codec.start();
-            listener.onStage("decoding_audio");
+            currentStage = "decoding_audio";
+            listener.onStage(currentStage);
 
             MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
             boolean inputEnded = false, outputEnded = false;
@@ -154,6 +166,7 @@ final class NativeFileTranscriber {
                             inputEnded = true;
                         } else {
                             long pts = extractor.getSampleTime();
+                            inputPackets++;
                             codec.queueInputBuffer(inIndex, 0, size, Math.max(0, pts), 0);
                             extractor.advance();
                         }
@@ -180,6 +193,8 @@ final class NativeFileTranscriber {
                     channels = reportedChannels;
                     pcmEncoding = reportedEncoding;
                 } else if (outIndex >= 0) {
+                    outputBuffers++;
+                    if (info.presentationTimeUs >= 0) lastOutputPtsUs = info.presentationTimeUs;
                     // Convert the codec-owned output into a reusable mono scratch array,
                     // then release the codec buffer BEFORE running inference. Holding a
                     // MediaCodec output buffer while ASR runs can starve the decoder.
@@ -257,7 +272,8 @@ final class NativeFileTranscriber {
                 pcmQueue.submit(chunk, chunkSize);
                 submittedSamples += chunkSize;
             }
-            listener.onStage("finalizing_transcript");
+            currentStage = "finalizing_transcript";
+            listener.onStage(currentStage);
             pcmQueue.closeAndJoin();
             if (sessionStarted) {
                 // Finish on the ASR owner thread for both normal completion and
@@ -284,7 +300,11 @@ final class NativeFileTranscriber {
                     sessionStarted = false;
                 }
             }
-            listener.onError(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+            String detail = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            Log.e(TAG, "pipeline_error stage=" + currentStage + " mime=" + codecMime
+                    + " input_packets=" + inputPackets + " output_buffers=" + outputBuffers
+                    + " decoded_frames=" + decodedFrames + " last_output_pts_us=" + lastOutputPtsUs, e);
+            listener.onError("مرحله " + currentStage + ": " + detail);
         } finally {
             if (pcmQueue != null) {
                 try { pcmQueue.closeAndJoin(); } catch (Exception ignored) {}
@@ -295,6 +315,10 @@ final class NativeFileTranscriber {
             long elapsedMs = Math.max(0L, SystemClock.elapsedRealtime() - startedAt);
             Log.i(TAG, "file_pipeline model_load_ms=" + modelLoadMs + " elapsed_ms=" + elapsedMs
                     + " decoded_frames=" + decodedFrames
+                    + " input_packets=" + inputPackets
+                    + " output_buffers=" + outputBuffers
+                    + " last_output_pts_us=" + lastOutputPtsUs
+                    + " codec_mime=" + codecMime
                     + " submitted_pcm_samples=" + submittedSamples
                     + " max_codec_frame_samples=" + maxCodecFrameSamples
                     + " java_heap_used_peak_mb=" + (peakJavaHeapBytes / (1024L * 1024L))
