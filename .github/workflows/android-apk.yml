@@ -99,6 +99,16 @@ jobs:
         working-directory: android
         run: gradle --no-daemon :app:assembleDebug
 
+      - name: Verify packaged model assets
+        working-directory: android
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          unzip -Z1 "$APK" | grep -Fx 'assets/models/en-fa.tzf.gz'
+          unzip -Z1 "$APK" | grep -Fx 'assets/models/fr-de.tzf.gz'
+          unzip -Z1 "$APK" | grep -Fx 'assets/models/silero_vad.onnx.gz'
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
