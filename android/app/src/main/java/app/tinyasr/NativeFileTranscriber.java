@@ -121,6 +121,7 @@ final class NativeFileTranscriber {
             long durationUs = inputFormat.containsKey(MediaFormat.KEY_DURATION)
                     ? inputFormat.getLong(MediaFormat.KEY_DURATION) : 0L;
             long lastProgressAt = 0;
+            int lastProgressPercent = 0;
             StreamingPcmResampler resampler = new StreamingPcmResampler(sampleRate, TARGET_RATE);
             float[] resampled = new float[2];
             float[] chunk = new float[PUSH_SAMPLES];
@@ -222,9 +223,19 @@ final class NativeFileTranscriber {
                         nextMemorySampleAt = now + 2000L;
                     }
                     if (durationUs > 0 && now - lastProgressAt > 250) {
-                        long position = Math.max(0, extractor.getSampleTime());
-                        listener.onProgress((int)Math.min(99, position * 100 / durationUs));
-                        lastProgressAt = SystemClock.elapsedRealtime();
+                        // extractor.getSampleTime() describes the NEXT compressed input
+                        // packet. It commonly becomes -1 as soon as all input has been
+                        // queued, even while MediaCodec is still decoding buffered output.
+                        // Use the decoded output timestamp instead, falling back only
+                        // when the codec does not provide one.
+                        long positionUs = info.presentationTimeUs >= 0
+                                ? info.presentationTimeUs : extractor.getSampleTime();
+                        if (positionUs >= 0) {
+                            int percent = (int)Math.min(99L, positionUs * 100L / durationUs);
+                            lastProgressPercent = Math.max(lastProgressPercent, percent);
+                            listener.onProgress(lastProgressPercent);
+                        }
+                        lastProgressAt = now;
                     }
                     if (eos) outputEnded = true;
                 }
