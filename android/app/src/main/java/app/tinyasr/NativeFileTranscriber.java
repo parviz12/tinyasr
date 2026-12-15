@@ -12,6 +12,8 @@ import android.os.Debug;
 import android.util.Log;
 
 import java.io.ByteArrayOutputStream;
+import java.io.FileNotFoundException;
+import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -394,13 +396,31 @@ final class NativeFileTranscriber {
     }
 
     private byte[] readGzipAsset(String path) throws Exception {
-        try (InputStream raw = context.getAssets().open(path);
+        final InputStream asset;
+        try {
+            asset = context.getAssets().open(path);
+        } catch (FileNotFoundException e) {
+            String[] available;
+            try {
+                available = context.getAssets().list("models");
+            } catch (Exception listError) {
+                available = new String[] { "unable to list model assets: " + listError.getClass().getSimpleName() };
+            }
+            throw new FileNotFoundException("مدل در APK پیدا نشد: " + path
+                    + "؛ فایل‌های موجود در assets/models: " + Arrays.toString(available));
+        }
+        try (InputStream raw = asset;
              GZIPInputStream gzip = new GZIPInputStream(raw);
              ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             byte[] buf = new byte[64 * 1024];
             int n;
             while ((n = gzip.read(buf)) != -1) out.write(buf, 0, n);
-            return out.toByteArray();
+            byte[] result = out.toByteArray();
+            if (result.length == 0) throw new IOException("مدل خالی است: " + path);
+            return result;
+        } catch (Exception e) {
+            throw new IOException("خواندن/استخراج مدل ناموفق بود: " + path
+                    + "؛ علت: " + e.getClass().getSimpleName() + ": " + e.getMessage(), e);
         }
     }
 
