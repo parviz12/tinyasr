@@ -72,6 +72,10 @@ final class NativeFileTranscriber {
         int maxCodecFrameSamples = 0;
         long nextMemorySampleAt = startedAt;
         try {
+            if (cancelled.get()) {
+                listener.onComplete("[]");
+                return;
+            }
             long[] initialMemory = sampleMemory();
             peakJavaHeapBytes = initialMemory[0];
             peakNativeHeapBytes = initialMemory[1];
