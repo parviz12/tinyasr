@@ -31,6 +31,7 @@ final class NativeFileTranscriber {
     interface Listener {
         void onEvent(String json);
         void onProgress(int percent);
+        void onStage(String stage);
         void onComplete(String finalJson);
         void onError(String message);
     }
@@ -80,6 +81,7 @@ final class NativeFileTranscriber {
             long[] initialMemory = sampleMemory();
             peakJavaHeapBytes = initialMemory[0];
             peakNativeHeapBytes = initialMemory[1];
+            listener.onStage("loading_model");
             String lang = normalizeLanguage(language);
             String model = ("de".equals(lang) || "fr".equals(lang)) ? "fr-de.tzf.gz" : "en-fa.tzf.gz";
             long modelLoadStartedAt = SystemClock.elapsedRealtime();
@@ -92,6 +94,7 @@ final class NativeFileTranscriber {
                 listener.onComplete("[]");
                 return;
             }
+            listener.onStage("starting_session");
             if (!TinyASRNative.startSession(lang)) throw new IllegalStateException("ساخت نشست تشخیص گفتار ناموفق بود.");
             sessionStarted = true;
             // Decode and ASR now run on separate workers. The queue is bounded to
@@ -99,7 +102,9 @@ final class NativeFileTranscriber {
             pcmQueue = new PcmChunkQueue(4, PUSH_SAMPLES, this::pushChunk);
             pcmQueue.start();
 
+            listener.onStage("opening_media");
             extractor.setDataSource(context, uri, null);
+            listener.onStage("finding_audio_track");
             int track = findAudioTrack(extractor);
             if (track < 0) throw new IllegalArgumentException("فایل دارای مسیر صوتی قابل‌خواندن نیست.");
             extractor.selectTrack(track);
@@ -107,9 +112,11 @@ final class NativeFileTranscriber {
             String mime = inputFormat.getString(MediaFormat.KEY_MIME);
             if (mime == null) throw new IllegalArgumentException("قالب صوتی فایل مشخص نیست.");
 
+            listener.onStage("configuring_decoder");
             codec = MediaCodec.createDecoderByType(mime);
             codec.configure(inputFormat, null, null, 0);
             codec.start();
+            listener.onStage("decoding_audio");
 
             MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
             boolean inputEnded = false, outputEnded = false;
@@ -250,6 +257,7 @@ final class NativeFileTranscriber {
                 pcmQueue.submit(chunk, chunkSize);
                 submittedSamples += chunkSize;
             }
+            listener.onStage("finalizing_transcript");
             pcmQueue.closeAndJoin();
             if (sessionStarted) {
                 // Finish on the ASR owner thread for both normal completion and
