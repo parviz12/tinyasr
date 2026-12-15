@@ -1132,6 +1132,17 @@ window.onNativeAsrMessage = (kind, payload) => {
       const events = JSON.parse(payload || "[]");
       if (Array.isArray(events)) onWorker({ data: { type: "events", ev: events } });
     } catch (err) { status("Invalid native recognition event: " + esc(err.message)); }
+  } else if (kind === "stage") {
+    const labels = {
+      loading_model: "Loading recognition model…",
+      starting_session: "Starting recognition session…",
+      opening_media: "Opening selected media…",
+      finding_audio_track: "Finding audio track…",
+      configuring_decoder: "Configuring media decoder…",
+      decoding_audio: "Decoding audio…",
+      finalizing_transcript: "Finalizing transcript…"
+    };
+    status(esc(labels[String(payload)] || ("Processing stage: " + String(payload))));
   } else if (kind === "progress") {
     const percent = Math.max(0, Math.min(99, Number(payload) || 0));
     status("Native transcription… <progress value=\"" + percent + "\" max=\"100\"></progress> " + percent + "%");
