@@ -5,6 +5,7 @@ import android.media.AudioFormat;
 import android.media.MediaCodec;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
+import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.SystemClock;
 import android.os.Debug;
@@ -120,6 +121,10 @@ final class NativeFileTranscriber {
             validatePcmFormat(sampleRate, channels, pcmEncoding);
             long durationUs = inputFormat.containsKey(MediaFormat.KEY_DURATION)
                     ? inputFormat.getLong(MediaFormat.KEY_DURATION) : 0L;
+            // Some container/codec combinations omit KEY_DURATION from the selected
+            // track format. Query the container metadata as a fallback; otherwise the
+            // decoder can run normally while the UI remains stuck at 0%.
+            if (durationUs <= 0L) durationUs = readDurationUs(uri);
             long lastProgressAt = 0;
             int lastProgressPercent = 0;
             StreamingPcmResampler resampler = new StreamingPcmResampler(sampleRate, TARGET_RATE);
@@ -299,6 +304,22 @@ final class NativeFileTranscriber {
                 try { codec.release(); } catch (Exception ignored) {}
             }
             try { extractor.release(); } catch (Exception ignored) {}
+        }
+    }
+
+    private long readDurationUs(Uri uri) {
+        MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+        try {
+            retriever.setDataSource(context, uri);
+            String durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+            if (durationMs == null) return 0L;
+            long value = Long.parseLong(durationMs);
+            return value > 0L ? value * 1000L : 0L;
+        } catch (Exception ignored) {
+            // Metadata extraction is best-effort. Decoding must still proceed.
+            return 0L;
+        } finally {
+            try { retriever.release(); } catch (Exception ignored) {}
         }
     }
 
