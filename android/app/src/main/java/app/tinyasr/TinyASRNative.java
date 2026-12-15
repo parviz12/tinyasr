@@ -9,6 +9,7 @@ final class TinyASRNative {
     }
     private TinyASRNative() {}
     static native boolean loadModels(byte[] asr, byte[] vad);
+    static native String lastError();
     static native boolean startSession(String language);
     static native String push(float[] samples);
     /** Zero-copy input. Buffer must be direct and contain native-order float32 PCM. */
