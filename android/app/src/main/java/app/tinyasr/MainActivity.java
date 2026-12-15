@@ -249,6 +249,9 @@ public class MainActivity extends Activity {
                     @Override public void onProgress(int percent) {
                         evalJs("window.onNativeAsrMessage && window.onNativeAsrMessage('progress'," + percent + ")");
                     }
+                    @Override public void onStage(String stage) {
+                        evalJs("window.onNativeAsrMessage && window.onNativeAsrMessage('stage'," + JSONObject.quote(stage) + ")");
+                    }
                     @Override public void onComplete(String finalJson) {
                         evalJs("window.onNativeAsrMessage && window.onNativeAsrMessage('complete'," + JSONObject.quote(finalJson == null ? "[]" : finalJson) + ")");
                     }
