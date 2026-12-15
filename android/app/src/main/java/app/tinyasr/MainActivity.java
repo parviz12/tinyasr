@@ -258,8 +258,11 @@ public class MainActivity extends Activity {
                 });
                 activeNativeTranscriber = transcriber;
                 if (!nativeBatchGate.isCurrent(batchToken)) transcriber.cancel();
-                try { transcriber.transcribe(Uri.parse(uriText), language);
-                finally { if (activeNativeTranscriber == transcriber) activeNativeTranscriber = null; }
+                try {
+                    transcriber.transcribe(Uri.parse(uriText), language);
+                } finally {
+                    if (activeNativeTranscriber == transcriber) activeNativeTranscriber = null;
+                }
                 });
             } catch (java.util.concurrent.RejectedExecutionException ignored) {
                 evalJs("window.onNativeAsrMessage && window.onNativeAsrMessage('error','Application is closing')");
