@@ -1044,6 +1044,7 @@ async function saveGeneratedOutput(file, text, ext, mime) {
   a.href=url; a.download=name; a.click(); setTimeout(()=>URL.revokeObjectURL(url),5000);
 }
 let nativeMode = false, nativeQueue = [], nativeIndex = 0, nativeStopRequested = false, nativeBatchToken = 0;
+let nativeCurrentSettling = false, nativeBatchErrors = [];
 
 window.onNativeFilesSelected = files => {
   if (!Array.isArray(files) || !files.length) return;
@@ -1051,6 +1052,8 @@ window.onNativeFilesSelected = files => {
   nativeQueue = files;
   nativeIndex = 0;
   nativeStopRequested = false;
+  nativeCurrentSettling = false;
+  nativeBatchErrors = [];
   nativeBatchToken = window.AndroidIme?.beginNativeBatch ? window.AndroidIme.beginNativeBatch() : 0;
   nativeMode = true;
   stopQueue = false;
@@ -1066,19 +1069,29 @@ window.onNativeFilesSelected = files => {
 function startNativeNext() {
   if (!nativeMode) return;
   if (nativeStopRequested || nativeIndex >= nativeQueue.length) {
+    const wasStopped = nativeStopRequested;
+    const failedCount = nativeBatchErrors.length;
     nativeMode = false;
     nativeQueue = [];
     currentFile = null;
     fileMode = false;
+    nativeCurrentSettling = false;
     $("stop-file").hidden = true;
     $("speed").disabled = false;
     busy(false);
-    status(nativeStopRequested ? "Native processing stopped. Partial transcript saved." : "All selected files processed.");
-    $("queue").textContent = "";
+    status(wasStopped
+      ? "Native processing stopped by user. Partial transcript saved."
+      : failedCount
+        ? "Batch finished: " + (nativeIndex - failedCount) + " processed, " + failedCount + " failed. See file status for errors."
+        : "All selected files processed.");
+    $("queue").textContent = failedCount
+      ? nativeBatchErrors.map(x => x.name + ": " + x.error).join(" | ")
+      : "";
     return;
   }
   const f = nativeQueue[nativeIndex++];
   currentFile = { name: f.name || ("audio-" + nativeIndex) };
+  nativeCurrentSettling = false;
   fileCues = [];
   fileMode = true;
   clearText();
@@ -1093,7 +1106,8 @@ function startNativeNext() {
 }
 
 async function finishNativeCurrent(kind, payload) {
-  if (!nativeMode || !currentFile) return;
+  if (!nativeMode || !currentFile || nativeCurrentSettling) return;
+  nativeCurrentSettling = true;
   if (kind === "complete" && payload) {
     try {
       const finalEvents = JSON.parse(payload);
@@ -1102,21 +1116,27 @@ async function finishNativeCurrent(kind, payload) {
     } catch {}
   }
   const f = currentFile;
+  let fileError = kind === "error" ? String(payload || "Unknown native processing error") : "";
   try {
     const format = $("format").value;
     const output = format === "srt" ? makeSrt() : outputText();
     if (output.trim()) await saveGeneratedOutput(f, output, format,
       format === "srt" ? "application/x-subrip" : "text/plain");
-    $("queue").textContent = (kind === "error" ? "Error; partial output saved: " : "Saved: ") + f.name;
-    if (kind === "error") status("Native processing failed for " + esc(f.name) + ": " + esc(payload || "Unknown error"));
-    else status("Saved " + esc(f.name));
+    $("queue").textContent = (fileError ? "Failed; partial output saved: " : "Saved: ") + f.name;
   } catch (err) {
-    status("Could not save " + esc(f.name) + ": " + esc(err.message));
-    nativeStopRequested = true;
+    const saveError = "Save failed: " + (err?.message || String(err));
+    fileError = fileError ? fileError + "; " + saveError : saveError;
+    $("queue").textContent = "Output save failed: " + f.name;
+  }
+  if (fileError) {
+    nativeBatchErrors.push({ name: f.name, error: fileError });
+    status("File failed: " + esc(f.name) + ". " + esc(fileError) + ". Continuing with the next file…");
+  } else {
+    status("Saved " + esc(f.name));
   }
   currentFile = null;
   fileMode = false;
-  if (kind === "error") nativeStopRequested = true;
+  nativeCurrentSettling = false;
   startNativeNext();
 }
 
