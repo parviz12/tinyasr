@@ -2,6 +2,8 @@ package app.tinyasr;
 
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Fixed-capacity producer/consumer queue for decoded PCM.
@@ -24,6 +26,10 @@ final class PcmChunkQueue {
     private final Sink sink;
     private final int blockSamples;
     private final AtomicReference<Throwable> failure = new AtomicReference<>();
+    private final AtomicInteger maxReadyDepth = new AtomicInteger();
+    private final AtomicLong submittedBlocks = new AtomicLong();
+    private final AtomicLong consumedBlocks = new AtomicLong();
+    private final AtomicLong producerWaitNanos = new AtomicLong();
     private Thread consumer;
     private volatile boolean closed;
     private boolean endSent;
@@ -51,11 +57,25 @@ final class PcmChunkQueue {
         if (count > blockSamples)
             throw new IllegalArgumentException("PCM block exceeds queue block size");
         checkFailure();
-        Block block = free.take();
+        long waitStarted = System.nanoTime();
+        Block block;
+        try {
+            block = free.take();
+        } finally {
+            producerWaitNanos.addAndGet(System.nanoTime() - waitStarted);
+        }
         System.arraycopy(samples, 0, block.samples, 0, count);
         block.count = count;
         try {
-            ready.put(block);
+            long putStarted = System.nanoTime();
+            try {
+                ready.put(block);
+            } finally {
+                producerWaitNanos.addAndGet(System.nanoTime() - putStarted);
+            }
+            submittedBlocks.incrementAndGet();
+            int depth = ready.size();
+            maxReadyDepth.accumulateAndGet(depth, Math::max);
         } catch (InterruptedException e) {
             free.offer(block);
             Thread.currentThread().interrupt();
@@ -98,6 +118,7 @@ final class PcmChunkQueue {
                 Block block = ready.take();
                 if (block == end) break;
                 sink.accept(block.samples, block.count);
+                consumedBlocks.incrementAndGet();
                 block.count = 0;
                 free.put(block);
             }
@@ -118,9 +139,10 @@ final class PcmChunkQueue {
         }
     }
 
-    private void joinConsumer() throws InterruptedException {
-        if (consumer != null) consumer.join();
-    }
+    int maxReadyDepth() { return maxReadyDepth.get(); }
+    long submittedBlocks() { return submittedBlocks.get(); }
+    long consumedBlocks() { return consumedBlocks.get(); }
+    long producerWaitMillis() { return producerWaitNanos.get() / 1_000_000L; }
 
     private void checkFailure() throws Exception {
         Throwable t = failure.get();
