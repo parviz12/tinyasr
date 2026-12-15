@@ -8,23 +8,35 @@
 static std::mutex g_mutex;
 static tinyasr_models* g_models = nullptr;
 static tinyasr_session* g_session = nullptr;
+static std::string g_last_error;
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_app_tinyasr_TinyASRNative_loadModels(JNIEnv* env, jclass, jbyteArray asr, jbyteArray vad) {
     std::lock_guard<std::mutex> lock(g_mutex);
     if (g_session) { tinyasr_session_free(g_session); g_session = nullptr; }
     if (g_models) { tinyasr_free(g_models); g_models = nullptr; }
-    if (!asr || !vad) return JNI_FALSE;
+    g_last_error.clear();
+    if (!asr || !vad) {
+        g_last_error = "Recognizer or VAD model byte array is null";
+        return JNI_FALSE;
+    }
     const jsize an = env->GetArrayLength(asr), vn = env->GetArrayLength(vad);
-    if (an <= 0 || vn <= 0) return JNI_FALSE;
+    if (an <= 0 || vn <= 0) {
+        g_last_error = "Recognizer or VAD model is empty";
+        return JNI_FALSE;
+    }
 
     // Avoid an additional pair of full-size std::vector copies for large models.
     // tinyasr_load copies model data into its own owned structures before returning.
     jbyte* a = env->GetByteArrayElements(asr, nullptr);
-    if (!a) return JNI_FALSE;
+    if (!a) {
+        g_last_error = "JNI could not access recognizer model bytes";
+        return JNI_FALSE;
+    }
     jbyte* v = env->GetByteArrayElements(vad, nullptr);
     if (!v) {
         env->ReleaseByteArrayElements(asr, a, JNI_ABORT);
+        g_last_error = "JNI could not access VAD model bytes";
         return JNI_FALSE;
     }
 
@@ -36,7 +48,14 @@ Java_app_tinyasr_TinyASRNative_loadModels(JNIEnv* env, jclass, jbyteArray asr, j
     // Input arrays are read-only; JNI_ABORT prevents copying modified bytes back.
     env->ReleaseByteArrayElements(vad, v, JNI_ABORT);
     env->ReleaseByteArrayElements(asr, a, JNI_ABORT);
+    if (!g_models) g_last_error = err[0] ? err : "Native model loader returned null without a diagnostic";
     return g_models ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_app_tinyasr_TinyASRNative_lastError(JNIEnv* env, jclass) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    return env->NewStringUTF(g_last_error.c_str());
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
