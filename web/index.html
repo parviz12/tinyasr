@@ -1144,8 +1144,13 @@ window.onNativeAsrMessage = (kind, payload) => {
     };
     status(esc(labels[String(payload)] || ("Processing stage: " + String(payload))));
   } else if (kind === "progress") {
-    const percent = Math.max(0, Math.min(99, Number(payload) || 0));
-    status("Native transcription… <progress value=\"" + percent + "\" max=\"100\"></progress> " + percent + "%");
+    const rawProgress = Number(payload);
+    if (rawProgress < 0) {
+      status("Decoding audio… <progress max=\"100\"></progress> Duration unavailable; progress is indeterminate.");
+    } else {
+      const percent = Math.max(0, Math.min(99, Number.isFinite(rawProgress) ? rawProgress : 0));
+      status("Native transcription… <progress value=\"" + percent + "\" max=\"100\"></progress> " + percent + "%");
+    }
   } else if (kind === "complete") {
     finishNativeCurrent("complete", payload);
   } else if (kind === "error") {
