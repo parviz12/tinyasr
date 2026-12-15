@@ -49,6 +49,7 @@ public class MainActivity extends Activity {
     private PermissionRequest pendingWebPermission;
     private final ExecutorService nativeExecutor = Executors.newSingleThreadExecutor();
     private volatile NativeFileTranscriber activeNativeTranscriber;
+    private final NativeBatchGate nativeBatchGate = new NativeBatchGate();
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -201,6 +202,7 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        nativeBatchGate.stop();
         NativeFileTranscriber current = activeNativeTranscriber;
         if (current != null) current.cancel();
         nativeExecutor.shutdownNow();
@@ -228,11 +230,18 @@ public class MainActivity extends Activity {
                 catch (Exception e) { evalJs("window.onNativeFilesSelected && window.onNativeFilesSelected([])"); }
             });
         }
-        @JavascriptInterface public void transcribeNative(String uriText, String language) {
+        @JavascriptInterface public long beginNativeBatch() {
+            return nativeBatchGate.beginBatch();
+        }
+        @JavascriptInterface public void transcribeNative(String uriText, String language, long batchToken) {
             if (uriText == null || uriText.isEmpty()) return;
             try {
                 nativeExecutor.execute(() -> {
                 if (isFinishing() || (Build.VERSION.SDK_INT >= 17 && isDestroyed())) return;
+                if (!nativeBatchGate.isCurrent(batchToken)) {
+                    evalJs("window.onNativeAsrSkipped && window.onNativeAsrSkipped(" + batchToken + ")");
+                    return;
+                }
                 NativeFileTranscriber transcriber = new NativeFileTranscriber(MainActivity.this, new NativeFileTranscriber.Listener() {
                     @Override public void onEvent(String json) {
                         evalJs("window.onNativeAsrMessage && window.onNativeAsrMessage('events'," + JSONObject.quote(json == null ? "[]" : json) + ")");
@@ -248,7 +257,8 @@ public class MainActivity extends Activity {
                     }
                 });
                 activeNativeTranscriber = transcriber;
-                try { transcriber.transcribe(Uri.parse(uriText), language); }
+                if (!nativeBatchGate.isCurrent(batchToken)) transcriber.cancel();
+                try { transcriber.transcribe(Uri.parse(uriText), language);
                 finally { if (activeNativeTranscriber == transcriber) activeNativeTranscriber = null; }
                 });
             } catch (java.util.concurrent.RejectedExecutionException ignored) {
@@ -256,6 +266,7 @@ public class MainActivity extends Activity {
             }
         }
         @JavascriptInterface public void stopNativeTranscription() {
+            nativeBatchGate.stop();
             NativeFileTranscriber current = activeNativeTranscriber;
             if (current != null) current.cancel();
         }
