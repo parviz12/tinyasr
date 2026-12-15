@@ -83,7 +83,10 @@ final class NativeFileTranscriber {
             long[] afterModelMemory = sampleMemory();
             peakJavaHeapBytes = Math.max(peakJavaHeapBytes, afterModelMemory[0]);
             peakNativeHeapBytes = Math.max(peakNativeHeapBytes, afterModelMemory[1]);
-            if (cancelled.get()) return;
+            if (cancelled.get()) {
+                listener.onComplete("[]");
+                return;
+            }
             if (!TinyASRNative.startSession(lang)) throw new IllegalStateException("ساخت نشست تشخیص گفتار ناموفق بود.");
             sessionStarted = true;
             // Decode and ASR now run on separate workers. The queue is bounded to
