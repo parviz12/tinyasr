@@ -99,12 +99,26 @@ jobs:
         working-directory: android
         run: gradle --no-daemon :app:assembleDebug
 
-      - name: Verify packaged model assets
+      - name: Diagnose and verify packaged model assets
         working-directory: android
         shell: bash
         run: |
           set -euo pipefail
           APK="app/build/outputs/apk/debug/app-debug.apk"
+          echo "=== Source asset directory ==="
+          find app/src/main/assets -type f -printf '%P %s bytes\\n' | sort || true
+          echo "=== Gradle merged assets ==="
+          find app/build/intermediates/merged_assets -type f -printf '%P %s bytes\\n' | sort | grep -E 'models|en-fa|fr-de|silero' || true
+          echo "=== APK entries matching model assets ==="
+          unzip -Z1 "$APK" | grep -Ei 'model|en-fa|fr-de|silero|\\.gz      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: tinyasr-android-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+ || true
+          echo "=== Required APK entries ==="
           unzip -Z1 "$APK" | grep -Fx 'assets/models/en-fa.tzf.gz'
           unzip -Z1 "$APK" | grep -Fx 'assets/models/fr-de.tzf.gz'
           unzip -Z1 "$APK" | grep -Fx 'assets/models/silero_vad.onnx.gz'
