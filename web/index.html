@@ -1051,7 +1051,7 @@ window.onNativeFilesSelected = files => {
   nativeQueue = files;
   nativeIndex = 0;
   nativeStopRequested = false;
-  nativeBatchToken = AndroidIme?.beginNativeBatch ? AndroidIme.beginNativeBatch() : 0;
+  nativeBatchToken = window.AndroidIme?.beginNativeBatch ? window.AndroidIme.beginNativeBatch() : 0;
   nativeMode = true;
   stopQueue = false;
   fileQueue = [];
