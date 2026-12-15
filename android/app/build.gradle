@@ -15,6 +15,13 @@ android {
         ndk { abiFilters 'arm64-v8a' }
     }
 
+    // Keep model and web resources in the standard Android assets source directory.
+    sourceSets {
+        main {
+            assets.srcDirs = ['src/main/assets']
+        }
+    }
+
     // Keep both legacy JAR (v1) and APK Signature Scheme v2 signatures.
     signingConfigs {
         debug {
