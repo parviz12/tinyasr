@@ -7,6 +7,8 @@ import android.media.MediaExtractor;
 import android.media.MediaFormat;
 import android.net.Uri;
 import android.os.SystemClock;
+import android.os.Debug;
+import android.util.Log;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -34,6 +36,7 @@ final class NativeFileTranscriber {
 
     private static final int TARGET_RATE = 16000;
     private static final int PUSH_SAMPLES = 16000;
+    private static final String TAG = "TinyASR-Monitor";
     private static final Object MODEL_LOCK = new Object();
     private static String loadedModel;
 
@@ -60,7 +63,17 @@ final class NativeFileTranscriber {
         MediaCodec codec = null;
         boolean sessionStarted = false;
         PcmChunkQueue pcmQueue = null;
+        final long startedAt = SystemClock.elapsedRealtime();
+        long decodedFrames = 0L;
+        long submittedSamples = 0L;
+        long peakJavaHeapBytes = 0L;
+        long peakNativeHeapBytes = 0L;
+        int maxCodecFrameSamples = 0;
+        long nextMemorySampleAt = startedAt;
         try {
+            long[] initialMemory = sampleMemory();
+            peakJavaHeapBytes = initialMemory[0];
+            peakNativeHeapBytes = initialMemory[1];
             String lang = normalizeLanguage(language);
             String model = ("de".equals(lang) || "fr".equals(lang)) ? "fr-de.tzf.gz" : "en-fa.tzf.gz";
             ensureModel(model);
@@ -157,6 +170,8 @@ final class NativeFileTranscriber {
                                 || info.size > out.capacity() - info.offset || info.size % frameBytes != 0)
                             throw new IllegalStateException("بافر صوتی رمزگشا اندازه یا محدوده نامعتبر دارد.");
                         frames = info.size / frameBytes;
+                        decodedFrames += frames;
+                        if (frames > maxCodecFrameSamples) maxCodecFrameSamples = frames;
                         if (frames > 0) pcmOutputStarted = true;
                         if (frames > decodedMono.length)
                             decodedMono = Arrays.copyOf(decodedMono, frames);
@@ -181,11 +196,19 @@ final class NativeFileTranscriber {
                             chunk[chunkSize++] = resampled[r];
                             if (chunkSize == chunk.length) {
                                 pcmQueue.submit(chunk, chunkSize);
+                                submittedSamples += chunkSize;
                                 chunkSize = 0;
                             }
                         }
                     }
-                    if (durationUs > 0 && SystemClock.elapsedRealtime() - lastProgressAt > 250) {
+                    long now = SystemClock.elapsedRealtime();
+                    if (now >= nextMemorySampleAt) {
+                        long[] memory = sampleMemory();
+                        peakJavaHeapBytes = Math.max(peakJavaHeapBytes, memory[0]);
+                        peakNativeHeapBytes = Math.max(peakNativeHeapBytes, memory[1]);
+                        nextMemorySampleAt = now + 2000L;
+                    }
+                    if (durationUs > 0 && now - lastProgressAt > 250) {
                         long position = Math.max(0, extractor.getSampleTime());
                         listener.onProgress((int)Math.min(99, position * 100 / durationUs));
                         lastProgressAt = SystemClock.elapsedRealtime();
@@ -194,7 +217,10 @@ final class NativeFileTranscriber {
                 }
             }
 
-            if (!cancelled.get() && chunkSize > 0) pcmQueue.submit(chunk, chunkSize);
+            if (!cancelled.get() && chunkSize > 0) {
+                pcmQueue.submit(chunk, chunkSize);
+                submittedSamples += chunkSize;
+            }
             pcmQueue.closeAndJoin();
             pcmQueue = null;
             if (sessionStarted) {
@@ -228,6 +254,21 @@ final class NativeFileTranscriber {
             if (pcmQueue != null) {
                 try { pcmQueue.closeAndJoin(); } catch (Exception ignored) {}
             }
+            long[] finalMemory = sampleMemory();
+            peakJavaHeapBytes = Math.max(peakJavaHeapBytes, finalMemory[0]);
+            peakNativeHeapBytes = Math.max(peakNativeHeapBytes, finalMemory[1]);
+            long elapsedMs = Math.max(0L, SystemClock.elapsedRealtime() - startedAt);
+            Log.i(TAG, "file_pipeline elapsed_ms=" + elapsedMs
+                    + " decoded_frames=" + decodedFrames
+                    + " submitted_pcm_samples=" + submittedSamples
+                    + " max_codec_frame_samples=" + maxCodecFrameSamples
+                    + " java_heap_used_peak_mb=" + (peakJavaHeapBytes / (1024L * 1024L))
+                    + " native_heap_allocated_peak_mb=" + (peakNativeHeapBytes / (1024L * 1024L))
+                    + " queue_max_depth=" + (pcmQueue == null ? 0 : pcmQueue.maxReadyDepth())
+                    + " queue_submitted_blocks=" + (pcmQueue == null ? 0 : pcmQueue.submittedBlocks())
+                    + " queue_consumed_blocks=" + (pcmQueue == null ? 0 : pcmQueue.consumedBlocks())
+                    + " queue_producer_wait_ms=" + (pcmQueue == null ? 0 : pcmQueue.producerWaitMillis())
+                    + " cancelled=" + cancelled.get());
             if (sessionStarted) {
                 try { TinyASRNative.finish(); } catch (Exception ignored) {}
             }
@@ -237,6 +278,13 @@ final class NativeFileTranscriber {
             }
             try { extractor.release(); } catch (Exception ignored) {}
         }
+    }
+
+    private static long[] sampleMemory() {
+        Runtime runtime = Runtime.getRuntime();
+        long javaUsed = runtime.totalMemory() - runtime.freeMemory();
+        long nativeAllocated = Debug.getNativeHeapAllocatedSize();
+        return new long[]{javaUsed, nativeAllocated};
     }
 
     private void pushChunk(float[] samples, int count) {
