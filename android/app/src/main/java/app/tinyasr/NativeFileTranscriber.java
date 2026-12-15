@@ -194,7 +194,10 @@ final class NativeFileTranscriber {
                     pcmEncoding = reportedEncoding;
                 } else if (outIndex >= 0) {
                     outputBuffers++;
-                    if (info.presentationTimeUs >= 0) lastOutputPtsUs = info.presentationTimeUs;
+                    // BufferInfo is reused by the next dequeueOutputBuffer call.
+                    // Snapshot the timestamp before releasing this output buffer.
+                    final long outputPtsUs = info.presentationTimeUs;
+                    if (outputPtsUs >= 0) lastOutputPtsUs = outputPtsUs;
                     // Convert the codec-owned output into a reusable mono scratch array,
                     // then release the codec buffer BEFORE running inference. Holding a
                     // MediaCodec output buffer while ASR runs can starve the decoder.
@@ -255,8 +258,8 @@ final class NativeFileTranscriber {
                         // queued, even while MediaCodec is still decoding buffered output.
                         // Use the decoded output timestamp instead, falling back only
                         // when the codec does not provide one.
-                        long positionUs = info.presentationTimeUs >= 0
-                                ? info.presentationTimeUs : extractor.getSampleTime();
+                        long positionUs = outputPtsUs >= 0
+                                ? outputPtsUs : extractor.getSampleTime();
                         if (positionUs >= 0) {
                             int percent = (int)Math.min(99L, positionUs * 100L / durationUs);
                             lastProgressPercent = Math.max(lastProgressPercent, percent);
