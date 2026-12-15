@@ -389,8 +389,12 @@ final class NativeFileTranscriber {
             if (file.equals(loadedModel)) return;
             byte[] asr = readGzipAsset("models/" + file);
             byte[] vad = readGzipAsset("models/silero_vad.onnx.gz");
-            if (!TinyASRNative.loadModels(asr, vad))
-                throw new IllegalStateException("بارگذاری مدل بومی تشخیص گفتار ناموفق بود.");
+            if (!TinyASRNative.loadModels(asr, vad)) {
+                String nativeError = TinyASRNative.lastError();
+                throw new IllegalStateException("بارگذاری مدل بومی تشخیص گفتار ناموفق بود: "
+                        + (nativeError == null || nativeError.isEmpty()
+                        ? "علت نامشخص از موتور Native" : nativeError));
+            }
             loadedModel = file;
         }
     }
