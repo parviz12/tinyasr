@@ -71,6 +71,28 @@ public class PcmChunkQueueTest {
     }
 
     @Test
+    public void exposesQueuePressureAndDeliveryCounters() throws Exception {
+        AtomicInteger delivered = new AtomicInteger();
+        PcmChunkQueue queue = new PcmChunkQueue(2, 1, (samples, count) -> {
+            try { Thread.sleep(2); } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw e;
+            }
+            delivered.addAndGet(count);
+        });
+        queue.start();
+        for (int i = 0; i < 80; i++) queue.submit(new float[]{i}, 1);
+        queue.closeAndJoin();
+
+        assertEquals(80, delivered.get());
+        assertEquals(80L, queue.submittedBlocks());
+        assertEquals(80L, queue.consumedBlocks());
+        assertTrue(queue.maxReadyDepth() >= 1);
+        assertTrue(queue.maxReadyDepth() <= 2);
+        assertTrue(queue.producerWaitMillis() >= 0L);
+    }
+
+    @Test
     public void interruptedShutdownStillSendsEndMarkerAndJoins() throws Exception {
         CountDownLatch sinkEntered = new CountDownLatch(1);
         CountDownLatch releaseSink = new CountDownLatch(1);
