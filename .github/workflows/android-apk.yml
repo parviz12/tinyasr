@@ -81,6 +81,8 @@ jobs:
           test -s android/app/src/main/assets/web/index.html
           test -s android/app/src/main/assets/models/en-fa.tzf.gz
           test -s android/app/src/main/assets/models/fr-de.tzf.gz
+          echo "=== Copied Android assets ==="
+          find android/app/src/main/assets -type f -printf '%P %s bytes\\n' | sort
 
       - name: Build native TinyASR for Android
         shell: bash
@@ -115,19 +117,6 @@ jobs:
           grep -Fx 'assets/models/en-fa.tzf.gz' /tmp/tinyasr-apk-entries.txt
           grep -Fx 'assets/models/fr-de.tzf.gz' /tmp/tinyasr-apk-entries.txt
           grep -Fx 'assets/models/silero_vad.onnx.gz' /tmp/tinyasr-apk-entries.txt
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: tinyasr-android-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-          retention-days: 30
- || true
-          echo "=== Required APK entries ==="
-          unzip -Z1 "$APK" | grep -Fx 'assets/models/en-fa.tzf.gz'
-          unzip -Z1 "$APK" | grep -Fx 'assets/models/fr-de.tzf.gz'
-          unzip -Z1 "$APK" | grep -Fx 'assets/models/silero_vad.onnx.gz'
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
