@@ -76,8 +76,10 @@ jobs:
              web/tinyasr.wasm web/tinyasr-relaxed.wasm web/tinyasr-mt.wasm \
              web/tinyasr-mt-relaxed.wasm web/tinylid.wasm \
              android/app/src/main/assets/web/
-          cp models/en-fa.tzf.gz models/fr-de.tzf.gz models/silero_vad.onnx.gz models/tinylid.bin.gz \
-             android/app/src/main/assets/models/
+          cp models/en-fa.tzf.gz android/app/src/main/assets/models/en-fa.tzf.bin
+          cp models/fr-de.tzf.gz android/app/src/main/assets/models/fr-de.tzf.bin
+          cp models/silero_vad.onnx.gz android/app/src/main/assets/models/silero_vad.onnx.bin
+          cp models/tinylid.bin.gz android/app/src/main/assets/models/tinylid.bin
           test -s android/app/src/main/assets/web/index.html
           test -s android/app/src/main/assets/models/en-fa.tzf.bin
           test -s android/app/src/main/assets/models/fr-de.tzf.bin
