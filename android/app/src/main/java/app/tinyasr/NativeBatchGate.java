@@ -7,17 +7,17 @@ final class NativeBatchGate {
     private final AtomicLong generation = new AtomicLong();
     private volatile boolean stopped = true;
 
-    long beginBatch() {
+    synchronized long beginBatch() {
         stopped = false;
         return generation.incrementAndGet();
     }
 
-    void stop() {
+    synchronized void stop() {
         stopped = true;
         generation.incrementAndGet();
     }
 
-    boolean isCurrent(long token) {
+    synchronized boolean isCurrent(long token) {
         return !stopped && generation.get() == token;
     }
 }
