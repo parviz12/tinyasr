@@ -160,15 +160,15 @@ final class NativeFileTranscriber {
                     int frames = 0;
                     ByteBuffer out = codec.getOutputBuffer(outIndex);
                     if (out != null && info.size > 0) {
-                        out.order(ByteOrder.LITTLE_ENDIAN);
-                        out.position(info.offset);
-                        out.limit(info.offset + info.size);
                         int bytesPerSample = pcmEncoding == AudioFormat.ENCODING_PCM_FLOAT
                                 ? Float.BYTES : Short.BYTES;
                         int frameBytes = bytesPerSample * channels;
                         if (info.offset < 0 || info.size < 0 || info.offset > out.capacity()
                                 || info.size > out.capacity() - info.offset || info.size % frameBytes != 0)
                             throw new IllegalStateException("بافر صوتی رمزگشا اندازه یا محدوده نامعتبر دارد.");
+                        out.order(ByteOrder.LITTLE_ENDIAN);
+                        out.position(info.offset);
+                        out.limit(info.offset + info.size);
                         frames = info.size / frameBytes;
                         decodedFrames += frames;
                         if (frames > maxCodecFrameSamples) maxCodecFrameSamples = frames;
@@ -222,7 +222,6 @@ final class NativeFileTranscriber {
                 submittedSamples += chunkSize;
             }
             pcmQueue.closeAndJoin();
-            pcmQueue = null;
             if (sessionStarted) {
                 // Finish on the ASR owner thread for both normal completion and
                 // cooperative cancellation, so the UI can persist the partial text.
@@ -237,7 +236,6 @@ final class NativeFileTranscriber {
             // and the final uncommitted words would never reach the UI for saving.
             if (pcmQueue != null) {
                 try { pcmQueue.closeAndJoin(); } catch (Exception ignored) {}
-                pcmQueue = null;
             }
             if (sessionStarted) {
                 try {
