@@ -66,6 +66,7 @@ final class NativeFileTranscriber {
         final long startedAt = SystemClock.elapsedRealtime();
         long decodedFrames = 0L;
         long submittedSamples = 0L;
+        long modelLoadMs = 0L;
         long peakJavaHeapBytes = 0L;
         long peakNativeHeapBytes = 0L;
         int maxCodecFrameSamples = 0;
@@ -76,7 +77,12 @@ final class NativeFileTranscriber {
             peakNativeHeapBytes = initialMemory[1];
             String lang = normalizeLanguage(language);
             String model = ("de".equals(lang) || "fr".equals(lang)) ? "fr-de.tzf.gz" : "en-fa.tzf.gz";
+            long modelLoadStartedAt = SystemClock.elapsedRealtime();
             ensureModel(model);
+            modelLoadMs = Math.max(0L, SystemClock.elapsedRealtime() - modelLoadStartedAt);
+            long[] afterModelMemory = sampleMemory();
+            peakJavaHeapBytes = Math.max(peakJavaHeapBytes, afterModelMemory[0]);
+            peakNativeHeapBytes = Math.max(peakNativeHeapBytes, afterModelMemory[1]);
             if (cancelled.get()) return;
             if (!TinyASRNative.startSession(lang)) throw new IllegalStateException("ساخت نشست تشخیص گفتار ناموفق بود.");
             sessionStarted = true;
@@ -256,7 +262,7 @@ final class NativeFileTranscriber {
             peakJavaHeapBytes = Math.max(peakJavaHeapBytes, finalMemory[0]);
             peakNativeHeapBytes = Math.max(peakNativeHeapBytes, finalMemory[1]);
             long elapsedMs = Math.max(0L, SystemClock.elapsedRealtime() - startedAt);
-            Log.i(TAG, "file_pipeline elapsed_ms=" + elapsedMs
+            Log.i(TAG, "file_pipeline model_load_ms=" + modelLoadMs + " elapsed_ms=" + elapsedMs
                     + " decoded_frames=" + decodedFrames
                     + " submitted_pcm_samples=" + submittedSamples
                     + " max_codec_frame_samples=" + maxCodecFrameSamples
