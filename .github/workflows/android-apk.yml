@@ -107,10 +107,16 @@ jobs:
           APK="app/build/outputs/apk/debug/app-debug.apk"
           echo "=== Source asset directory ==="
           find app/src/main/assets -type f -printf '%P %s bytes\\n' | sort || true
-          echo "=== Gradle merged assets ==="
+          echo "=== Gradle merged model assets ==="
           find app/build/intermediates/merged_assets -type f -printf '%P %s bytes\\n' | sort | grep -E 'models|en-fa|fr-de|silero' || true
-          echo "=== APK entries matching model assets ==="
-          unzip -Z1 "$APK" | grep -Ei 'model|en-fa|fr-de|silero|\\.gz      - name: Upload APK
+          echo "=== APK model entries ==="
+          unzip -Z1 "$APK" | tee /tmp/tinyasr-apk-entries.txt | grep -Ei 'model|en-fa|fr-de|silero|[.]gz' || true
+          echo "=== Required APK entries ==="
+          grep -Fx 'assets/models/en-fa.tzf.gz' /tmp/tinyasr-apk-entries.txt
+          grep -Fx 'assets/models/fr-de.tzf.gz' /tmp/tinyasr-apk-entries.txt
+          grep -Fx 'assets/models/silero_vad.onnx.gz' /tmp/tinyasr-apk-entries.txt
+
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: tinyasr-android-debug-apk
