@@ -91,7 +91,7 @@ final class NativeFileTranscriber {
             currentStage = "loading_model";
             listener.onStage(currentStage);
             String lang = normalizeLanguage(language);
-            String model = ("de".equals(lang) || "fr".equals(lang)) ? "fr-de.tzf.gz" : "en-fa.tzf.gz";
+            String model = ("de".equals(lang) || "fr".equals(lang)) ? "fr-de.tzf.bin" : "en-fa.tzf.bin";
             long modelLoadStartedAt = SystemClock.elapsedRealtime();
             ensureModel(model);
             modelLoadMs = Math.max(0L, SystemClock.elapsedRealtime() - modelLoadStartedAt);
@@ -388,7 +388,7 @@ final class NativeFileTranscriber {
         synchronized (MODEL_LOCK) {
             if (file.equals(loadedModel)) return;
             byte[] asr = readGzipAsset("models/" + file);
-            byte[] vad = readGzipAsset("models/silero_vad.onnx.gz");
+            byte[] vad = readGzipAsset("models/silero_vad.onnx.bin");
             if (!TinyASRNative.loadModels(asr, vad)) {
                 String nativeError = TinyASRNative.lastError();
                 throw new IllegalStateException("بارگذاری مدل بومی تشخیص گفتار ناموفق بود: "
